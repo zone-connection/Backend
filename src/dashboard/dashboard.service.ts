@@ -260,7 +260,12 @@ export class DashboardService {
     );
     const inicioAmanha = new Date(inicioHoje.getTime() + 24 * 60 * 60 * 1000);
     const funilComercial = await this.funis.ensureTenantHasFunil(tenantId);
-    const leadWhere = { tenantId, corretorId: requester.id, perdidoAt: null };
+    const leadWhere = {
+      tenantId,
+      corretorId: requester.id,
+      perdidoAt: null,
+      baseFria: false,
+    };
     const docWhereCorretor = {
       tenantId,
       ...documentacaoVinculadaAoCorretorWhere(requester.id),
@@ -566,6 +571,7 @@ export class DashboardService {
     const leadAtivoWhere: Prisma.LeadWhereInput = {
       ...leadScope,
       perdidoAt: null,
+      baseFria: false,
       ...origemWhere,
     };
     const leadCriadoWhere = (periodo: Periodo): Prisma.LeadWhereInput => ({
@@ -679,6 +685,7 @@ export class DashboardService {
           ...leadScope,
           tipo: ContatoTipo.lead,
           perdidoAt: null,
+          baseFria: false,
           corretorId: null,
           ...(requester.role === Role.gerente ? {} : { equipeId: null }),
           ...origemWhere,
