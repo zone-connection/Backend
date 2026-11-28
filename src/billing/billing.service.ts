@@ -662,7 +662,8 @@ export class BillingService {
 
   private configWebhookUrl(): string | undefined {
     const url = process.env.MERCADOPAGO_WEBHOOK_URL?.trim();
-    return url && url.length > 0 ? url : undefined;
+    if (!url || !url.startsWith('https://')) return undefined;
+    return url;
   }
 
   private assertSuperAdmin(requester: AuthenticatedUser) {

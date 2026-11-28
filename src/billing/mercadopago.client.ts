@@ -70,8 +70,17 @@ export class MercadoPagoClient {
     });
     const text = await response.text();
     if (!response.ok) {
+      let detail = '';
+      try {
+        const body = JSON.parse(text) as { message?: string };
+        detail = typeof body.message === 'string' ? body.message.slice(0, 240) : '';
+      } catch {
+        detail = '';
+      }
       throw new ServiceUnavailableException(
-        `Mercado Pago recusou ${method} ${path} (${response.status}).`,
+        detail
+          ? `Mercado Pago recusou a assinatura: ${detail}`
+          : `Mercado Pago recusou ${method} ${path} (${response.status}).`,
       );
     }
     return JSON.parse(text) as T;
