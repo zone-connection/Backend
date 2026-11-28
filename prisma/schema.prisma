@@ -310,6 +310,12 @@ model Tenant {
   onboardings                    Onboarding[]
   suporteChamados                SuporteChamado[]
   melhorias                      MelhoriaSolicitacao[]
+  subscriptions                  Subscription[]
+  billingPayments                Payment[]
+  billingPaymentMethods          PaymentMethod[]
+  subscriptionHistories          SubscriptionHistory[]
+  tenantAccess                   TenantAccess?
+  billingNotifications           BillingNotification[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -650,6 +656,8 @@ model User {
   melhoriasResponsavel            MelhoriaSolicitacao[] @relation("MelhoriaResponsavel")
   melhoriaComentarios             MelhoriaComentario[] @relation("MelhoriaComentarioAutor")
   melhoriaHistoricos              MelhoriaHistorico[] @relation("MelhoriaHistoricoAutor")
+  billingHistories                SubscriptionHistory[] @relation("BillingHistoryActor")
+  billingAccessReleases           TenantAccess[] @relation("BillingAccessReleasedBy")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4146,6 +4154,7 @@ model PlatformContrato {
   parcelas PlatformContratoParcela[]
   titulos  FinanceiroTitulo[]
   onboardings Onboarding[]
+  subscriptions Subscription[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -5373,4 +5382,312 @@ model RhDocumento {
   @@index([tenantId, userId])
   @@index([tenantId, candidatoId])
   @@map("rh_documentos")
+}
+
+/// Moeda usada nas cobranças da plataforma. A primeira versão opera em real.
+enum BillingCurrency {
+  BRL
+}
+
+/// Situação operacional da assinatura. Independente de inadimplência e de acesso.
+enum SubscriptionOperationalStatus {
+  pendente
+  ativa
+  pausada
+  cancelada
+}
+
+/// Situação financeira da assinatura. Não controla o acesso ao CRM.
+enum SubscriptionFinancialStatus {
+  pendente
+  em_dia
+  em_atraso
+  cancelado
+  suspenso
+}
+
+/// Resultado de uma cobrança da competência.
+enum BillingPaymentStatus {
+  pendente
+  aprovado
+  recusado
+  estornado
+  cancelado
+}
+
+/// Origem da cobrança. Manual cobre PIX e boleto lançados pelo super admin.
+enum BillingPaymentProvider {
+  mercadopago
+  manual
+}
+
+enum BillingPaymentMethodKind {
+  cartao
+  pix
+  boleto
+}
+
+/// Cartão tokenizado. Somente um registro ativo por assinatura.
+enum BillingPaymentMethodStatus {
+  ativo
+  inativo
+}
+
+enum BillingWebhookProvider {
+  mercadopago
+}
+
+enum BillingWebhookStatus {
+  recebido
+  processado
+  ignorado
+  falhou
+}
+
+enum SubscriptionHistoryEvent {
+  assinatura_criada
+  valor_alterado
+  vencimento_alterado
+  pausada
+  retomada
+  cancelamento_agendado
+  cancelada
+  pagamento_aprovado
+  pagamento_recusado
+  bloqueio_inadimplencia
+  liberacao_manual
+  liberacao_manual_revogada
+}
+
+/// Acesso comercial ao CRM. A ausência do registro significa acesso normal.
+enum TenantAccessMode {
+  liberado
+  bloqueado_inadimplencia
+  liberado_manualmente
+}
+
+enum BillingNotificationKind {
+  link_cartao
+  vencimento
+  atraso
+  bloqueio
+  regularizacao
+}
+
+/// Catálogo comercial da plataforma. Não altera Tenant.plano.
+model SubscriptionPlan {
+  id             String         @id @default(uuid())
+  name           String
+  description    String         @default("")
+  defaultAmount  Decimal        @db.Decimal(18, 2)
+  currency       BillingCurrency @default(BRL)
+  intervalMonths Int            @default(1)
+  active         Boolean        @default(true)
+  /// Sugestão de plano de produto. Não é aplicada ao tenant automaticamente.
+  tenantPlano    TenantPlano?
+
+  subscriptions Subscription[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([active])
+  @@map("subscription_plans")
+}
+
+/// Assinatura da imobiliária com a Zone Connection.
+model Subscription {
+  id       String @id @default(uuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  planId String?
+  plan   SubscriptionPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+
+  platformContratoId String?
+  platformContrato   PlatformContrato? @relation(fields: [platformContratoId], references: [id], onDelete: SetNull)
+
+  amount           Decimal          @db.Decimal(18, 2)
+  currency         BillingCurrency  @default(BRL)
+  /// Dia do mês da cobrança. A aplicação só aceita 1 a 28.
+  billingAnchorDay Int
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  nextDueDate        DateTime?
+
+  operationalStatus SubscriptionOperationalStatus @default(pendente)
+  financialStatus   SubscriptionFinancialStatus   @default(pendente)
+
+  mpPreapprovalId   String? @unique
+  externalReference String  @unique
+  payerEmail        String
+
+  startedAt         DateTime?
+  canceledAt        DateTime?
+  /// Cancelada, mas o acesso segue até currentPeriodEnd.
+  cancelAtPeriodEnd Boolean   @default(false)
+  pausedAt          DateTime?
+
+  payments      Payment[]
+  paymentMethods PaymentMethod[]
+  histories     SubscriptionHistory[]
+  notifications BillingNotification[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([tenantId, operationalStatus])
+  @@index([financialStatus])
+  @@index([nextDueDate])
+  @@index([platformContratoId])
+  /// Uma assinatura aberta por tenant (pendente, ativa ou pausada) é garantida
+  /// na camada de serviço. O Prisma 6.19 deste projeto não aceita índice único parcial.
+  @@map("subscriptions")
+}
+
+/// Cobrança de uma competência. Não nasce paga.
+model Payment {
+  id             String  @id @default(uuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  tenantId       String
+  tenant         Tenant  @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  /// Competência civil, no formato YYYY-MM.
+  competence String
+  amount     Decimal         @db.Decimal(18, 2)
+  currency   BillingCurrency @default(BRL)
+  dueDate    DateTime
+  status     BillingPaymentStatus @default(pendente)
+
+  paymentProvider BillingPaymentProvider
+  paymentMethod   BillingPaymentMethodKind
+
+  paidAt                DateTime?
+  mpPaymentId           String? @unique
+  mpAuthorizedPaymentId String? @unique
+  attemptCount          Int     @default(0)
+  lastFailureReason     String  @default("")
+  externalReference     String  @unique
+
+  notifications BillingNotification[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([subscriptionId, competence])
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([dueDate])
+  @@index([status])
+  @@map("billing_payments")
+}
+
+/// Metadados do cartão tokenizado. Sem PAN e sem CVV.
+model PaymentMethod {
+  id             String @id @default(uuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  tenantId       String
+  tenant         Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  mpCardId        String
+  brand           String @default("")
+  lastFour        String @default("")
+  expirationMonth Int
+  expirationYear  Int
+  status          BillingPaymentMethodStatus @default(ativo)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([subscriptionId, status])
+  /// Um cartão ativo por assinatura é garantido na camada de serviço.
+  @@map("billing_payment_methods")
+}
+
+/// Notificação recebida do gateway. A plataforma não associa tenant aqui.
+model PaymentWebhook {
+  id             String @id @default(uuid())
+  provider       BillingWebhookProvider
+  notificationId String
+  topic          String
+  payload        Json
+  status         BillingWebhookStatus @default(recebido)
+  processedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([provider, notificationId])
+  @@index([status])
+  @@map("billing_payment_webhooks")
+}
+
+/// Trilha das mudanças de assinatura e de acesso comercial.
+model SubscriptionHistory {
+  id             String @id @default(uuid())
+  tenantId       String
+  tenant         Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  subscriptionId String?
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  actorUserId    String?
+  actor          User? @relation("BillingHistoryActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  eventType      SubscriptionHistoryEvent
+  reason         String @default("")
+  metadata       Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([subscriptionId])
+  @@index([eventType])
+  @@map("subscription_histories")
+}
+
+/// Bloqueio comercial e liberação manual. Sem registro, o tenant segue liberado.
+model TenantAccess {
+  id       String @id @default(uuid())
+  tenantId String @unique
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+
+  mode       TenantAccessMode @default(liberado)
+  blockedAt  DateTime?
+
+  manualReleaseByUserId String?
+  manualReleaseBy       User? @relation("BillingAccessReleasedBy", fields: [manualReleaseByUserId], references: [id], onDelete: SetNull)
+  manualReleaseAt       DateTime?
+  manualReleaseReason   String    @default("")
+  manualReleaseUntil    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([mode])
+  @@index([manualReleaseUntil])
+  @@map("tenant_access")
+}
+
+/// Aviso de billing já enviado. dedupeKey impede reenvio da mesma ocorrência.
+model BillingNotification {
+  id             String @id @default(uuid())
+  tenantId       String
+  tenant         Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  subscriptionId String?
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  paymentId      String?
+  payment        Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  kind           BillingNotificationKind
+  to             String
+  sentAt         DateTime?
+  dedupeKey      String @unique
+
+  createdAt DateTime @default(now())
+
+  @@index([tenantId])
+  @@index([subscriptionId])
+  @@index([paymentId])
+  @@map("billing_notifications")
 }

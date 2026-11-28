@@ -46,6 +46,7 @@ import { PresencaModule } from './presenca/presenca.module';
 import { MuralChavesModule } from './mural-chaves/mural-chaves.module';
 import { CadastroVendasModule } from './cadastro-vendas/cadastro-vendas.module';
 import { PlatformContratosModule } from './platform-contratos/platform-contratos.module';
+import { BillingModule } from './billing/billing.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { SuporteModule } from './suporte/suporte.module';
 import { MelhoriasModule } from './melhorias/melhorias.module';
@@ -95,6 +96,7 @@ import { EvolutionModule } from './evolution/evolution.module';
     MuralChavesModule,
     CadastroVendasModule,
     PlatformContratosModule,
+    BillingModule,
     OnboardingModule,
     SuporteModule,
     MelhoriasModule,
