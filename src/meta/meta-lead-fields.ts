@@ -9,6 +9,8 @@ export type MappedMetaLead = {
   endereco: string | null;
   cep: string | null;
   renda: number | null;
+  /** Texto original quando o formulário manda uma faixa, não um valor único. */
+  rendaFaixa: string | null;
   tipoRenda: string | null;
   estadoCivil: string | null;
   cpf: string | null;
@@ -120,6 +122,19 @@ function parseMoney(raw: string | null) {
   return Number.isFinite(n) && n > 0 && n <= 2_000_000_000 ? n : null;
 }
 
+/** Um valor vira número. Dois valores (ex.: "R$ 2.850 a R$ 4.700") ficam como faixa. */
+function parseIncome(raw: string | null): { renda: number | null; faixa: string | null } {
+  if (!raw?.trim()) return { renda: null, faixa: null };
+  const partes = raw.match(/\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?/g) ?? [];
+  const valores = partes
+    .map((parte) => parseMoney(parte))
+    .filter((n): n is number => n != null);
+  if (valores.length >= 2) {
+    return { renda: null, faixa: raw.trim().slice(0, 80) };
+  }
+  return { renda: parseMoney(raw), faixa: null };
+}
+
 function parsePositiveInt(raw: string | null) {
   if (!raw) return null;
   const n = Number.parseInt(raw.replace(/\D/g, ''), 10);
@@ -209,7 +224,9 @@ export function mapMetaLeadFields(fields: MetaLeadField[]): MappedMetaLead {
     joined ||
     null;
 
+  const income = parseIncome(pickByHint(byName, INCOME_HINTS));
   const extraTags: string[] = [];
+  if (income.faixa) extraTags.push(`Faixa de renda: ${income.faixa}`);
   for (const [key, value] of byName) {
     if (NAME_KEYS.has(key) || MAPPED_HINTS.some((hints) => hintMatch(key, hints))) {
       continue;
@@ -225,7 +242,8 @@ export function mapMetaLeadFields(fields: MetaLeadField[]): MappedMetaLead {
     bairro: pickByHint(byName, NEIGH_HINTS),
     endereco: pickByHint(byName, ADDRESS_HINTS),
     cep: parseCep(pickByHint(byName, ZIP_HINTS)),
-    renda: parseMoney(pickByHint(byName, INCOME_HINTS)),
+    renda: income.renda,
+    rendaFaixa: income.faixa,
     tipoRenda: pickByHint(byName, INCOME_TYPE_HINTS),
     estadoCivil: pickByHint(byName, MARITAL_HINTS),
     cpf: parseCpf(pickByHint(byName, CPF_HINTS)) ?? scanCpf(byName),
@@ -253,6 +271,7 @@ export function emptyMappedMetaLead(partial: Partial<MappedMetaLead>): MappedMet
     endereco: null,
     cep: null,
     renda: null,
+    rendaFaixa: null,
     tipoRenda: null,
     estadoCivil: null,
     cpf: null,
