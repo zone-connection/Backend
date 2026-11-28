@@ -24,6 +24,17 @@ describe('mapMetaLeadFields', () => {
     assert.equal(mapped.telefone, '(14) 99651-6819');
     assert.equal(mapped.email, 'denis@casa.com');
     assert.equal(mapped.renda, 15000);
+    assert.equal(mapped.rendaFaixa, null);
+  });
+
+  it('mantém faixa de renda do formulário sem juntar os dois valores', () => {
+    const mapped = mapMetaLeadFields([
+      { name: 'full_name', values: ['Maria'] },
+      { name: 'Qual sua renda?', values: ['R$ 2.850 a R$ 4.700'] },
+    ]);
+    assert.equal(mapped.renda, null);
+    assert.equal(mapped.rendaFaixa, 'R$ 2.850 a R$ 4.700');
+    assert.equal(mapped.extraTags.includes('Faixa de renda: R$ 2.850 a R$ 4.700'), true);
   });
 
   it('descobre telefone e e-mail pelo valor se o nome do campo for livre', () => {
