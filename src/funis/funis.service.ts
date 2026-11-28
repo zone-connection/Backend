@@ -1071,7 +1071,7 @@ export class FunisService {
   ) {
     const grouped = await this.prisma.lead.groupBy({
       by: ['stage'],
-      where: { tenantId, funilId: funil.id, perdidoAt: null },
+      where: { tenantId, funilId: funil.id, perdidoAt: null, baseFria: false },
     });
     if (grouped.length === 0) return funil;
 

@@ -6,6 +6,11 @@ function visivelNaCarteira(lead: { baseFria: boolean; perdidoAt: Date | null }) 
   return lead.baseFria === false && lead.perdidoAt === null;
 }
 
+/** Mesmo recorte do funil geral: base fria não ocupa etapa. */
+function ocupaFunil(lead: { baseFria: boolean; perdidoAt: Date | null }) {
+  return lead.baseFria === false && lead.perdidoAt === null;
+}
+
 function podePuxar(lead: { baseFria: boolean; perdidoAt: Date | null }) {
   return lead.baseFria === true && lead.perdidoAt === null;
 }
@@ -41,8 +46,15 @@ describe('leads frios não escondem a carteira', () => {
   });
 
   it('lead frio não entra na carteira nem no funil até ser puxado', () => {
-    assert.equal(visivelNaCarteira({ baseFria: true, perdidoAt: null }), false);
-    assert.equal(podePuxar({ baseFria: true, perdidoAt: null }), true);
+    const frio = { baseFria: true, perdidoAt: null };
+    assert.equal(visivelNaCarteira(frio), false);
+    assert.equal(ocupaFunil(frio), false);
+    assert.equal(podePuxar(frio), true);
+  });
+
+  it('lead puxado passa a ocupar o funil', () => {
+    assert.equal(ocupaFunil({ baseFria: false, perdidoAt: null }), true);
+    assert.equal(ocupaFunil({ baseFria: false, perdidoAt: new Date() }), false);
   });
 
   it('depois de puxar, o lead volta a aparecer e não pode ser apagado da base', () => {
