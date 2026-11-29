@@ -906,6 +906,7 @@ model IntegracaoChamada {
   fimEm            DateTime?
   resumo           String    @default("")
   transcricao      String    @default("")
+  audioUrl         String    @default("")
   resultado        String    @default("")
   imoveisOfertados String[]  @default([])
 

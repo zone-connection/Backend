@@ -1,5 +1,5 @@
 import { Body, Controller, Post, UseGuards, UseInterceptors } from '@nestjs/common';
-import { IsArray, IsISO8601, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { IsArray, IsISO8601, IsOptional, IsString, IsUrl, IsUUID, MaxLength } from 'class-validator';
 import { Public } from '../common/decorators/public.decorator';
 import { IntegracoesService } from '../integracoes/integracoes.service';
 import { ApiAccessGuard } from './api-access.guard';
@@ -43,6 +43,11 @@ class ChamadaApiDto {
   @IsString()
   @MaxLength(2000)
   resumo?: string;
+
+  @IsOptional()
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true })
+  @MaxLength(2000)
+  audioUrl?: string;
 
   @IsOptional()
   @IsUUID()
