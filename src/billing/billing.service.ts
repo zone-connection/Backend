@@ -403,6 +403,8 @@ export class BillingService {
     }
     const due = subscription.nextDueDate;
     if (!due) throw new BadRequestException('A assinatura não tem data de vencimento.');
+    const end = new Date(due);
+    end.setUTCFullYear(end.getUTCFullYear() + 2);
     const created = await this.mercadoPago.createPreapproval({
       reason: 'Assinatura Zone Connection',
       external_reference: subscription.externalReference,
@@ -413,6 +415,7 @@ export class BillingService {
         frequency: 1,
         frequency_type: 'months',
         start_date: due.toISOString(),
+        end_date: end.toISOString(),
         transaction_amount: Number(subscription.amount),
         currency_id: 'BRL',
       },
@@ -656,8 +659,11 @@ export class BillingService {
   }
 
   private backUrl(): string {
-    const raw = process.env.FRONTEND_URL?.split(',')[0]?.trim();
-    return raw && raw.length > 0 ? raw : 'https://www.zoneconnection.com.br';
+    const httpsOrigin = (process.env.FRONTEND_URL ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .find((item) => item.startsWith('https://'));
+    return httpsOrigin ?? 'https://www.zoneconnection.com.br';
   }
 
   private configWebhookUrl(): string | undefined {
