@@ -72,8 +72,17 @@ export class MercadoPagoClient {
     if (!response.ok) {
       let detail = '';
       try {
-        const body = JSON.parse(text) as { message?: string };
-        detail = typeof body.message === 'string' ? body.message.slice(0, 240) : '';
+        const body = JSON.parse(text) as {
+          message?: string;
+          cause?: Array<{ description?: string; code?: string }>;
+        };
+        const cause = Array.isArray(body.cause)
+          ? body.cause
+              .map((item) => item.description || item.code)
+              .filter((item): item is string => Boolean(item))
+              .join('; ')
+          : '';
+        detail = [body.message, cause].filter(Boolean).join(': ').slice(0, 240);
       } catch {
         detail = '';
       }

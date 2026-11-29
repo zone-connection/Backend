@@ -414,7 +414,6 @@ export class BillingService {
       auto_recurring: {
         frequency: 1,
         frequency_type: 'months',
-        start_date: due.toISOString(),
         end_date: end.toISOString(),
         transaction_amount: Number(subscription.amount),
         currency_id: 'BRL',
