@@ -467,12 +467,17 @@ export async function ensureIntegracaoChamadaSchema(prisma: PrismaService) {
       "fimEm" TIMESTAMP(3),
       "resumo" TEXT NOT NULL DEFAULT '',
       "transcricao" TEXT NOT NULL DEFAULT '',
+      "audioUrl" TEXT NOT NULL DEFAULT '',
       "resultado" TEXT NOT NULL DEFAULT '',
       "imoveisOfertados" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
       "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
       CONSTRAINT "integracao_chamadas_pkey" PRIMARY KEY ("id")
     )
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "integracao_chamadas"
+      ADD COLUMN IF NOT EXISTS "audioUrl" TEXT NOT NULL DEFAULT ''
   `);
   await prisma.$executeRawUnsafe(`
     CREATE UNIQUE INDEX IF NOT EXISTS "integracao_chamadas_tenantId_externalId_key"

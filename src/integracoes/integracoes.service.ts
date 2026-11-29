@@ -339,6 +339,7 @@ export class IntegracoesService {
       fimEm?: string;
       resumo?: string;
       transcricao?: string;
+      audioUrl?: string;
       imoveisOfertados?: string[];
       resultado?: string;
     },
@@ -381,6 +382,7 @@ export class IntegracoesService {
       fimEm: parseData(body.fimEm),
       resumo: body.resumo?.trim() ?? '',
       transcricao: body.transcricao ?? '',
+      audioUrl: body.audioUrl?.trim() ?? '',
       resultado: body.resultado?.trim() ?? '',
       imoveisOfertados: body.imoveisOfertados ?? [],
     };
