@@ -466,6 +466,12 @@ export class AuthService {
           : null
         : undefined;
     const notifyEmail = this.requireNotifyEmail(dto.notifyEmail);
+    const whatsapp =
+      dto.whatsapp !== undefined
+        ? dto.whatsapp?.trim()
+          ? dto.whatsapp.trim()
+          : null
+        : undefined;
 
     await this.prisma.user.update({
       where: { id: userId },
@@ -486,6 +492,7 @@ export class AuthService {
             }
           : {}),
         ...(notifyEmail !== undefined ? { notifyEmail } : {}),
+        ...(whatsapp !== undefined ? { whatsapp } : {}),
       },
     });
 
