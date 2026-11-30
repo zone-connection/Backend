@@ -25,6 +25,13 @@ export class LeadsFriosService {
     private readonly funis: FunisService,
   ) {}
 
+  /** Lead puxado volta para a primeira etapa do funil, visível na lista. */
+  private async entradaDaFila(tenantId: string) {
+    const funil = await this.funis.ensureTenantHasFunil(tenantId);
+    const stage = await this.funis.getDefaultStageSlug(tenantId);
+    return { funilId: funil.id, stage, agora: new Date() };
+  }
+
   private assertAtivo(requester: AuthenticatedUser) {
     if (requester.tenantModules?.leadsFrios !== true) {
       throw new ForbiddenException('A base de leads frios está desativada.');
@@ -177,6 +184,7 @@ export class LeadsFriosService {
       equipeId = equipe?.id ?? equipeId;
     }
     const ids = [...new Set(dto.ids)];
+    const entrada = await this.entradaDaFila(tenantId);
     const updated = await this.prisma.lead.updateMany({
       where: {
         tenantId,
@@ -190,7 +198,11 @@ export class LeadsFriosService {
         baseFriaEm: null,
         corretorId: requester.id,
         equipeId,
-        lastMovementAt: new Date(),
+        stage: entrada.stage,
+        funilId: entrada.funilId,
+        stageEnteredAt: entrada.agora,
+        lastStageChangeAt: entrada.agora,
+        lastMovementAt: entrada.agora,
       },
     });
     await registrarAtribuicoes(
@@ -250,6 +262,7 @@ export class LeadsFriosService {
     if (frios.length !== ids.length) {
       throw new BadRequestException('Só dá para redistribuir leads que ainda estão na base fria.');
     }
+    const entrada = await this.entradaDaFila(tenantId);
     const porId = new Map(pessoas.map((pessoa) => [pessoa.id, pessoa]));
     let offset = 0;
     let updated = 0;
@@ -279,7 +292,11 @@ export class LeadsFriosService {
             baseFriaEm: null,
             corretorId: pessoa.id,
             equipeId,
-            lastMovementAt: new Date(),
+            stage: entrada.stage,
+            funilId: entrada.funilId,
+            stageEnteredAt: entrada.agora,
+            lastStageChangeAt: entrada.agora,
+            lastMovementAt: entrada.agora,
           },
         });
         if (result.count !== slice.length) {
