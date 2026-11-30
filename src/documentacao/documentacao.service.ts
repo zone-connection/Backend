@@ -916,7 +916,8 @@ export class DocumentacaoService {
   }
 
   /**
-   * - Corretor: fichas em que está creditado (corretorId / lead)
+   * - Corretor: fichas em que está creditado (corretorId / lead).
+   *   Quem importa a planilha lança para a imobiliária inteira.
    * - Gerente: fichas em que é o gerente ou da própria equipe
    * - Analista / Admin: visão global do tenant
    */
@@ -931,6 +932,7 @@ export class DocumentacaoService {
       case Role.corretor:
       case Role.treinee:
         if (
+          canImportVendasPlanilha(requester.role, requester.permissions) ||
           requester.permissions?.modules?.documentacao === true ||
           requester.permissions?.modules?.vendas === true ||
           requester.permissions?.modules?.financeiro === true
@@ -939,6 +941,9 @@ export class DocumentacaoService {
         }
         return documentacaoVinculadaAoCorretorWhere(requester.id);
       case Role.gerente: {
+        if (canImportVendasPlanilha(requester.role, requester.permissions)) {
+          return {};
+        }
         const teamCorretorIds =
           (await this.teamScope.getVisibleCorretorIds(requester)) ?? [];
         const teamActorIds = [...new Set([...teamCorretorIds, requester.id])];
