@@ -53,10 +53,18 @@ async function classificarLead(
     ? await tx.leadMetaLink
         .findUnique({
           where: { leadId },
-          select: { campaignId: true, campaignName: true },
+          select: { campaignId: true, campaignName: true, formName: true },
         })
         .catch(() => null)
     : null;
+  const form = meta?.formName?.trim();
+  if (form) {
+    return {
+      tipo: 'meta',
+      chave: `meta:form:${form.toLowerCase()}`,
+      rotulo: form,
+    };
+  }
   const id = meta?.campaignId?.trim();
   const nome = meta?.campaignName?.trim();
   if (id || nome) {
@@ -388,18 +396,27 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
     const links = await this.prisma.leadMetaLink.findMany({
       where: {
         lead: { tenantId },
-        OR: [{ campaignId: { not: null } }, { campaignName: { not: null } }],
+        OR: [
+          { formName: { not: null } },
+          { campaignId: { not: null } },
+          { campaignName: { not: null } },
+        ],
       },
-      select: { campaignId: true, campaignName: true },
+      select: { campaignId: true, campaignName: true, formName: true },
       take: 500,
       orderBy: { createdAt: 'desc' },
     });
     const vistas = new Map<string, { chave: string; nome: string; canal: 'meta' | 'olx' }>();
     for (const link of links) {
+      const form = link.formName?.trim();
       const id = link.campaignId?.trim();
-      const nome = link.campaignName?.trim() || id;
+      const nome = form || link.campaignName?.trim() || id;
       if (!nome) continue;
-      const chave = id ? `meta:${id}` : `meta:nome:${nome.toLowerCase()}`;
+      const chave = form
+        ? `meta:form:${form.toLowerCase()}`
+        : id
+          ? `meta:${id}`
+          : `meta:nome:${nome.toLowerCase()}`;
       if (!vistas.has(chave)) vistas.set(chave, { chave, nome, canal: 'meta' });
     }
     return [
