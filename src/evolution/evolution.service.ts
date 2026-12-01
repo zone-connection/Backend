@@ -380,19 +380,34 @@ export class EvolutionService implements OnModuleInit {
     const connection = await this.prisma.whatsappConnection.findUnique({
       where: { userId: row.userId },
     });
-    if (connection && connection.tenantId === row.tenantId && !connection.notificationsEnabled) {
+    const sender = this.notifyInstanceName();
+    const profileWhatsapp = whatsappDestination(row.user.whatsapp ?? '');
+    const hasProfileWhatsapp = profileWhatsapp.length >= 12;
+    // Lead recebido vai só para o WhatsApp do perfil. O QR da conexão não substitui esse cadastro.
+    if (!agenda && !hasProfileWhatsapp) {
+      this.logger.warn(`WhatsApp ignorado user=${row.userId}: WhatsApp do perfil não cadastrado.`);
+      await this.finish(row.id, WhatsappNotificationStatus.skipped, 'WhatsApp do perfil não cadastrado.');
+      return;
+    }
+    if (
+      agenda &&
+      connection &&
+      connection.tenantId === row.tenantId &&
+      !connection.notificationsEnabled &&
+      !hasProfileWhatsapp
+    ) {
       await this.finish(row.id, WhatsappNotificationStatus.skipped, 'Avisos desativados.');
       return;
     }
-    const sender = this.notifyInstanceName();
     const fromProfile = [row.user.whatsapp, row.user.phone]
       .map((value) => whatsappDestination(value ?? ''))
-      .find((value) => value.length >= 10);
-    const phone =
-      fromProfile ||
-      (connection && connection.tenantId === row.tenantId
-        ? (await this.ensurePhone(connection)) ?? ''
-        : '');
+      .find((value) => value.length >= 12);
+    const phone = !agenda
+      ? profileWhatsapp
+      : fromProfile ||
+        (connection && connection.tenantId === row.tenantId
+          ? (await this.ensurePhone(connection)) ?? ''
+          : '');
     if (!phone) {
       this.logger.warn(`WhatsApp ignorado user=${row.userId}: corretor sem número de WhatsApp.`);
       await this.finish(row.id, WhatsappNotificationStatus.skipped, 'Corretor sem número de WhatsApp.');
