@@ -203,7 +203,13 @@ export class LeadsFriosService {
         stageEnteredAt: entrada.agora,
         lastStageChangeAt: entrada.agora,
         lastMovementAt: entrada.agora,
+        origemAtrasoLiberacao: null,
+        atrasoLiberadoAt: null,
       },
+    });
+    const leads = await this.prisma.lead.findMany({
+      where: { tenantId, id: { in: ids }, baseFria: false },
+      select: leadSelect,
     });
     await registrarAtribuicoes(
       this.prisma,
@@ -216,7 +222,7 @@ export class LeadsFriosService {
         toEquipeId: equipeId,
       })),
     );
-    return { updated: updated.count };
+    return { updated: updated.count, leads };
   }
 
   async distribuir(dto: DistribuirLeadsFriosDto, requester: AuthenticatedUser) {
@@ -297,6 +303,8 @@ export class LeadsFriosService {
             stageEnteredAt: entrada.agora,
             lastStageChangeAt: entrada.agora,
             lastMovementAt: entrada.agora,
+            origemAtrasoLiberacao: null,
+            atrasoLiberadoAt: null,
           },
         });
         if (result.count !== slice.length) {
@@ -316,7 +324,11 @@ export class LeadsFriosService {
         );
       }
     });
-    return { updated };
+    const leads = await this.prisma.lead.findMany({
+      where: { tenantId, id: { in: ids }, baseFria: false },
+      select: leadSelect,
+    });
+    return { updated, leads };
   }
 
   private phoneKey(value: string) {
