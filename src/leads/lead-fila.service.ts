@@ -21,7 +21,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
 import { LeadNotifyService } from '../lead-notify/lead-notify.service';
-import { dadosAposRedistribuir } from './retrabalho-tag';
+import { dadosAposRedistribuir, isOrigemRetrabalho } from './retrabalho-tag';
 import { registrarAtribuicoes } from './lead-atribuicao-historico';
 
 const ELEGIVEIS: Role[] = [Role.corretor, Role.gerente, Role.treinee];
@@ -327,6 +327,7 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
       data: { ativa },
     });
     await this.syncFunil(tenantId, ativa);
+    if (ativa) void this.processarPool();
     await this.prisma.leadFilaEvento.create({
       data: {
         tenantId,
@@ -633,7 +634,6 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         perdidoAt: null,
         baseFria: false,
         motivoPerda: null,
-        origemAtrasoLiberacao: null,
         corretorId: null,
         filaDistribuidoAt: null,
       },
@@ -729,7 +729,7 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         roletaPrazoAt:
           minutos > 0 ? new Date(agora.getTime() + minutos * 60_000) : null,
         ...dadosAposRedistribuir({
-          retrabalho: false,
+          retrabalho: isOrigemRetrabalho(lead.origemAtrasoLiberacao),
           now: agora,
           resetPrazo: true,
         }),
@@ -860,16 +860,16 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         where: {
           tenantId: config.tenantId,
           tipo: ContatoTipo.lead,
+          baseFria: false,
           perdidoAt: null,
           motivoPerda: null,
-          origemAtrasoLiberacao: null,
           corretorId: null,
           equipeId: null,
           ...(slugsPerda.length > 0 ? { stage: { notIn: slugsPerda } } : {}),
         },
         select: { id: true, origem: true, filaDistribuidoAt: true },
         orderBy: { createdAt: 'asc' },
-        take: 20,
+        take: 100,
       });
       for (const lead of pendentes) {
         if (lead.filaDistribuidoAt) {
