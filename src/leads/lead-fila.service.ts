@@ -142,6 +142,9 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
     this.assertGestor(user);
     const tenantId = requireTenantId(user);
     const config = await this.ensureConfig(tenantId);
+    if (config.ativa) {
+      await this.processarPool();
+    }
     const inicio = de ? new Date(de) : startOfMonth();
     const fim = ate ? new Date(ate) : new Date();
     const periodo = { gte: inicio, lte: fim };
@@ -650,9 +653,9 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         tipo: ContatoTipo.lead,
         perdidoAt: null,
         baseFria: false,
-        motivoPerda: null,
         corretorId: null,
         filaDistribuidoAt: null,
+        OR: [{ motivoPerda: null }, { motivoPerda: '' }],
       },
       select: {
         id: true,
@@ -684,7 +687,10 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
     });
     const corretores = membros.filter((m) => m.userId && m.user);
     const equipes = membros.filter((m) => m.equipeId && !m.userId);
-    const ordem = config.filaEquipes ? equipes : corretores;
+    const ordem =
+      config.filaEquipes && equipes.length > 0 && corretores.length === 0
+        ? equipes
+        : corretores;
     const filtro = Boolean(config.filtroCampanhas);
     const canal = filtro
       ? await classificarLead(tx, lead.id, params.origem ?? lead.origem)
@@ -804,9 +810,30 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
     if (this.roletaRunning) return;
     this.roletaRunning = true;
     try {
-      const encerrados = await this.encerrarEtapaPerda();
-      const entradas = await this.processarPool();
-      const moved = await this.processarRoleta();
+      let encerrados = 0;
+      let entradas = 0;
+      let moved = 0;
+      try {
+        encerrados = await this.encerrarEtapaPerda();
+      } catch (error) {
+        this.logger.error(
+          `Perda automática falhou: ${error instanceof Error ? error.message : 'erro'}`,
+        );
+      }
+      try {
+        entradas = await this.processarPool();
+      } catch (error) {
+        this.logger.error(
+          `Entrada da fila falhou: ${error instanceof Error ? error.message : 'erro'}`,
+        );
+      }
+      try {
+        moved = await this.processarRoleta();
+      } catch (error) {
+        this.logger.error(
+          `Redistribuição da fila falhou: ${error instanceof Error ? error.message : 'erro'}`,
+        );
+      }
       if (encerrados > 0) {
         this.logger.log(
           `Perda: ${encerrados} lead(s) saíram do funil para Leads perdidos.`,
@@ -860,29 +887,15 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
     });
     let assigned = 0;
     for (const config of configs) {
-      const etapasPerda = await this.prisma.funilEtapa.findMany({
-        where: {
-          funil: { tenantId: config.tenantId },
-          OR: [
-            { papel: FunilEtapaPapel.perdido },
-            { slug: 'perdido' },
-            { label: { contains: 'perdid', mode: 'insensitive' } },
-            { label: { contains: 'perda', mode: 'insensitive' } },
-          ],
-        },
-        select: { slug: true },
-      });
-      const slugsPerda = [...new Set(etapasPerda.map((etapa) => etapa.slug))];
       const pendentes = await this.prisma.lead.findMany({
         where: {
           tenantId: config.tenantId,
           tipo: ContatoTipo.lead,
           baseFria: false,
           perdidoAt: null,
-          motivoPerda: null,
           corretorId: null,
           equipeId: null,
-          ...(slugsPerda.length > 0 ? { stage: { notIn: slugsPerda } } : {}),
+          OR: [{ motivoPerda: null }, { motivoPerda: '' }],
         },
         select: { id: true, origem: true, filaDistribuidoAt: true },
         orderBy: { createdAt: 'asc' },
