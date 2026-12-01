@@ -158,8 +158,20 @@ function parseOptionalCreatedAt(value?: string | null): Date | null {
 
 function classificarCampanhaLead(
   origem: string | null | undefined,
-  meta: { campaignId: string | null; campaignName: string | null } | null,
+  meta: {
+    campaignId: string | null;
+    campaignName: string | null;
+    formName?: string | null;
+  } | null,
 ) {
+  const form = meta?.formName?.trim();
+  if (form) {
+    return {
+      chave: `meta:form:${form.toLowerCase()}`,
+      nome: form,
+      canal: 'meta',
+    };
+  }
   const id = meta?.campaignId?.trim();
   const nome = meta?.campaignName?.trim();
   if (id || nome) {
@@ -502,7 +514,7 @@ export class LeadsService {
         where: poolWhere,
         select: {
           origem: true,
-          metaLink: { select: { campaignId: true, campaignName: true } },
+          metaLink: { select: { campaignId: true, campaignName: true, formName: true } },
         },
       }),
       this.prisma.equipe.findMany({
@@ -679,7 +691,7 @@ export class LeadsService {
         origemAtrasoLiberacao: true,
         corretorId: true,
         equipeId: true,
-        metaLink: { select: { campaignId: true, campaignName: true } },
+        metaLink: { select: { campaignId: true, campaignName: true, formName: true } },
       },
       orderBy: { createdAt: 'asc' },
       ...(usaCampanha ? {} : { take: totalPedido }),
@@ -3011,7 +3023,11 @@ export class LeadsService {
       origemAtrasoLiberacao: AtrasoLiberacaoDestino | null;
       corretorId: string | null;
       equipeId: string | null;
-      metaLink: { campaignId: string | null; campaignName: string | null } | null;
+      metaLink: {
+        campaignId: string | null;
+        campaignName: string | null;
+        formName: string | null;
+      } | null;
     }>
   > {
     if (leadIds.length > 0) {
@@ -3033,7 +3049,7 @@ export class LeadsService {
           origemAtrasoLiberacao: true,
           corretorId: true,
           equipeId: true,
-          metaLink: { select: { campaignId: true, campaignName: true } },
+          metaLink: { select: { campaignId: true, campaignName: true, formName: true } },
         },
       });
       if (found.length !== leadIds.length) {
@@ -3053,7 +3069,7 @@ export class LeadsService {
         origemAtrasoLiberacao: true,
         corretorId: true,
         equipeId: true,
-        metaLink: { select: { campaignId: true, campaignName: true } },
+        metaLink: { select: { campaignId: true, campaignName: true, formName: true } },
       },
       orderBy: { createdAt: 'asc' },
       ...(take != null ? { take } : {}),
