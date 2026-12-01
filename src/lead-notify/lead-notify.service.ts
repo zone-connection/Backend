@@ -18,6 +18,7 @@ import {
 } from './lead-notify.messages';
 import { isPhoneOwnedByAnotherTenant } from './lead-notify-phone';
 import { phonesOwnedByOtherTenants } from '../ozap/ozap-other-tenant';
+import { toWhatsAppChatId } from '../common/utils/phone';
 import { EvolutionService } from '../evolution/evolution.service';
 
 @Injectable()
@@ -121,31 +122,32 @@ export class LeadNotifyService {
     skipEmail?: boolean;
   }): Promise<void> {
     const copy = leadAtribuidoCopy(params.lead);
-    await this.notificacoes.createLeadAtribuido({
-      userId: params.userId,
-      leadId: params.lead.id,
-      titulo: copy.titulo,
-      corpo: copy.corpo,
-      eventoChave: `lead_atribuido:${params.lead.id}:${params.userId}:${Date.now()}`,
-    });
+    // WhatsApp do perfil sai antes do sino. Falha no sino não pode engolir o aviso da fila.
     void this.evolution.enqueueNewLead({
       tenantId: params.tenantId,
       userId: params.userId,
       leadId: params.lead.id,
     });
-    this.queueOutbound({
+    await this.tryWhatsApp({
       tenantId: params.tenantId,
       userId: params.userId,
-      subject: copy.titulo,
       text: leadChegouWhatsApp(1),
-      email: params.skipEmail
-        ? null
-        : {
-            titulo: copy.whatsappTitulo,
-            lead: params.lead,
-            crmUrl: this.crmUrl(params.lead.id),
-          },
     });
+    try {
+      await this.notificacoes.createLeadAtribuido({
+        userId: params.userId,
+        leadId: params.lead.id,
+        titulo: copy.titulo,
+        corpo: copy.corpo,
+        eventoChave: `lead_atribuido:${params.lead.id}:${params.userId}:${Date.now()}`,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Sino de lead não gravado user=${params.userId}: ${
+          error instanceof Error ? error.message : 'erro'
+        }`,
+      );
+    }
   }
 
   async notifyAssignedBatch(params: {
@@ -340,7 +342,7 @@ export class LeadNotifyService {
       where: { id: params.userId, tenantId: params.tenantId },
       select: { whatsapp: true },
     });
-    const to = user?.whatsapp?.trim() || '';
+    const to = toWhatsAppChatId(user?.whatsapp ?? '') ?? '';
     if (!to) {
       this.logger.warn(
         `WhatsApp ignorado user=${params.userId}: WhatsApp do perfil não cadastrado.`,

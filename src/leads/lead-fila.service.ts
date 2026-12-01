@@ -614,11 +614,20 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
       this.atribuirNaTransacao(tx, params),
     );
     if (result.assigned && result.userId && result.lead) {
-      void this.leadNotify.notifyAssigned({
-        tenantId: params.tenantId,
-        userId: result.userId,
-        lead: result.lead,
-      });
+      try {
+        await this.leadNotify.notifyAssigned({
+          tenantId: params.tenantId,
+          userId: result.userId,
+          lead: result.lead,
+          skipEmail: true,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `WhatsApp da fila não enviado user=${result.userId} lead=${result.lead.id}: ${
+            error instanceof Error ? error.message : 'erro'
+          }`,
+        );
+      }
     }
     return { assigned: result.assigned, userId: result.userId, motivo: result.motivo };
   }
@@ -1026,11 +1035,20 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         );
         if (result.assigned && result.userId && result.lead) {
           moved += 1;
-          void this.leadNotify.notifyAssigned({
-            tenantId: config.tenantId,
-            userId: result.userId,
-            lead: result.lead,
-          });
+          try {
+            await this.leadNotify.notifyAssigned({
+              tenantId: config.tenantId,
+              userId: result.userId,
+              lead: result.lead,
+              skipEmail: true,
+            });
+          } catch (error) {
+            this.logger.warn(
+              `WhatsApp da roleta não enviado user=${result.userId} lead=${result.lead.id}: ${
+                error instanceof Error ? error.message : 'erro'
+              }`,
+            );
+          }
         }
       }
       const paradosNaEquipe = await this.prisma.lead.findMany({
