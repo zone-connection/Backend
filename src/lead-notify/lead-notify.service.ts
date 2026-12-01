@@ -338,10 +338,15 @@ export class LeadNotifyService {
 
     const user = await this.prisma.user.findFirst({
       where: { id: params.userId, tenantId: params.tenantId },
-      select: { whatsapp: true, phone: true },
+      select: { whatsapp: true },
     });
-    const to = user?.whatsapp?.trim() || user?.phone?.trim() || '';
-    if (!to) return false;
+    const to = user?.whatsapp?.trim() || '';
+    if (!to) {
+      this.logger.warn(
+        `WhatsApp ignorado user=${params.userId}: WhatsApp do perfil não cadastrado.`,
+      );
+      return false;
+    }
     if (await this.phoneBelongsToAnotherTenant(params.tenantId, to)) {
       this.logger.warn(
         `WhatsApp ignorado user=${params.userId}: número pertence a outra imobiliária.`,
