@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { nextUserCodigo } from '../common/utils/user-codigo';
 import {
   AgendamentoAlvo,
   AgendamentoEscopo,
@@ -707,6 +708,7 @@ export class TenantDemoDataService {
           role: def.role,
           status: def.status,
           creci: def.creci ?? null,
+          codigo: await nextUserCodigo(this.prisma, tenantId),
           ...(def.creciStatus ? { creciStatus: def.creciStatus } : {}),
           cor: def.cor,
         },

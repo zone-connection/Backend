@@ -12,6 +12,7 @@ export const publicUserSelect = {
   dataNascimento: true,
   cargo: true,
   creci: true,
+  codigo: true,
   cpf: true,
   rg: true,
   endereco: true,

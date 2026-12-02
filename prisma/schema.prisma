@@ -437,6 +437,9 @@ model User {
   cargo     String?
   /// CRECI do corretor/usuário, quando informado no cadastro.
   creci     String?
+  /// Código visível na imobiliária, usado na planilha de vendas. Ex.: USR01.
+  /// Gerado na criação. O usuário não edita nem apaga.
+  codigo    String
   /// Dados extras para contrato (todos opcionais).
   cpf      String?
   rg       String?
@@ -663,6 +666,7 @@ model User {
   updatedAt DateTime @updatedAt
 
   @@unique([tenantId, email])
+  @@unique([tenantId, codigo])
   @@index([role])
   @@index([status])
   @@index([equipeId])

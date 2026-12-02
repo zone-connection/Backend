@@ -13,8 +13,8 @@ import {
   Role,
   UserStatus,
 } from '@prisma/client';
-import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseUserCodigo } from '../common/utils/user-codigo';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import {
@@ -440,7 +440,7 @@ export class DocumentacaoService {
     const [users, equipes, construtoras, empreendimentos, funil] = await Promise.all([
       this.prisma.user.findMany({
         where: { tenantId, status: UserStatus.ativo },
-        select: { id: true, name: true, role: true, equipeId: true },
+        select: { id: true, name: true, role: true, equipeId: true, codigo: true },
       }),
       this.prisma.equipe.findMany({
         where: { tenantId, status: UserStatus.ativo },
@@ -476,39 +476,34 @@ export class DocumentacaoService {
         erros.push({ linha: n, mensagem: 'Lead obrigatório.' });
         continue;
       }
-      let corretores = users.filter(
-        (user) =>
-          user.role === Role.corretor && norm(user.name) === norm(linha.corretor),
-      );
-      if (corretores.length > 1) {
+      const identificador = linha.identificador?.trim().toUpperCase() ?? '';
+      if (parseUserCodigo(identificador) === null) {
         erros.push({
           linha: n,
-          mensagem: `Mais de um corretor com o nome ${linha.corretor}`,
+          mensagem: 'Identificador obrigatório no formato USR01.',
         });
         continue;
       }
-      if (corretores.length === 0) {
-        const slug = norm(linha.corretor).replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '') || 'corretor';
-        const criado = await this.prisma.user.create({
-          data: {
-            tenantId,
-            name: linha.corretor.trim(),
-            email: `${slug}.${Date.now()}.${index}@importacao.local`,
-            password: await bcrypt.hash(`Imp${Date.now()}a`, 8),
-            role: Role.corretor,
-            status: UserStatus.ativo,
-          },
-          select: { id: true, name: true, role: true, equipeId: true },
+      const corretores = users.filter((user) => (user.codigo ?? '').toUpperCase() === identificador);
+      if (corretores.length !== 1) {
+        erros.push({
+          linha: n,
+          mensagem:
+            corretores.length > 1
+              ? `Mais de um usuário com o identificador ${identificador}.`
+              : `Usuário não encontrado: ${identificador}. A importação não cria usuário.`,
         });
-        users.push(criado);
-        corretores = [criado];
+        continue;
       }
       const nomeEquipe = linha.equipe?.trim() ?? '';
       const equipe = nomeEquipe
         ? equipes.find((item) => norm(item.name) === norm(nomeEquipe))
         : undefined;
       if (nomeEquipe && !equipe) {
-        erros.push({ linha: n, mensagem: `Equipe não encontrada: ${nomeEquipe}` });
+        erros.push({
+          linha: n,
+          mensagem: `Equipe não encontrada: ${nomeEquipe}. A importação não cria equipe.`,
+        });
         continue;
       }
       const data = new Date(`${linha.dataVenda.slice(0, 10)}T12:00:00.000Z`);
@@ -551,13 +546,6 @@ export class DocumentacaoService {
       }
 
       const corretor = corretores[0];
-      if (equipe && corretor.equipeId !== equipe.id) {
-        await this.prisma.user.update({
-          where: { id: corretor.id },
-          data: { equipeId: equipe.id },
-        });
-        corretor.equipeId = equipe.id;
-      }
       const gerenteId =
         equipe?.gerenteId ??
         equipes.find((item) => item.id === corretor.equipeId)?.gerenteId ??
