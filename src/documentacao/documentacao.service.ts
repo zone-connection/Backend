@@ -225,10 +225,11 @@ export class DocumentacaoService {
       name: true,
       role: true,
       cor: true,
+      comissaoPercentual: true,
       equipe: {
         select: {
           gerenteId: true,
-          gerente: { select: { id: true, name: true } },
+          gerente: { select: { id: true, name: true, comissaoPercentual: true } },
         },
       },
     } as const;
@@ -238,17 +239,33 @@ export class DocumentacaoService {
       name: string;
       role: Role;
       cor: string | null;
+      comissaoPercentual: { toString(): string } | null;
       equipe: {
         gerenteId: string;
-        gerente: { id: string; name: string } | null;
+        gerente: {
+          id: string;
+          name: string;
+          comissaoPercentual: { toString(): string } | null;
+        } | null;
       } | null;
     }) => ({
       id: u.id,
       name: u.name,
       role: u.role,
       cor: u.cor,
+      comissaoPercentual:
+        u.comissaoPercentual == null ? null : Number(u.comissaoPercentual),
       gerenteId: u.equipe?.gerenteId ?? null,
-      gerente: u.equipe?.gerente ?? null,
+      gerente: u.equipe?.gerente
+        ? {
+            id: u.equipe.gerente.id,
+            name: u.equipe.gerente.name,
+            comissaoPercentual:
+              u.equipe.gerente.comissaoPercentual == null
+                ? null
+                : Number(u.equipe.gerente.comissaoPercentual),
+          }
+        : null,
     });
 
     if (requester.role === Role.corretor) {

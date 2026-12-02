@@ -5,11 +5,14 @@ import {
   IsEmail,
   IsEnum,
   IsIn,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator';
@@ -63,6 +66,13 @@ export class CreateUserDto {
   @IsString()
   @MaxLength(40)
   creci?: string;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(100)
+  comissaoPercentual?: number | null;
 
   @IsOptional()
   @IsString()

@@ -5,10 +5,13 @@ import {
   IsEmail,
   IsIn,
   IsEnum,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
   Matches,
+  Max,
+  Min,
   MinLength,
   MaxLength,
   ValidateIf,
@@ -54,6 +57,13 @@ export class UpdateUserDto {
   @IsString()
   @MaxLength(40)
   creci?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(100)
+  comissaoPercentual?: number | null;
 
   @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== undefined)
