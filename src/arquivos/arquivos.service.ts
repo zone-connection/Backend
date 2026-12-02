@@ -191,6 +191,11 @@ export class ArquivosService {
           where: { id: entityId, tenantId },
           select: { id: true, cliente: true, corretorId: true },
         });
+      case ArquivoVinculoTipo.rh_candidato:
+        return this.prisma.rhCandidato.findFirst({
+          where: { id: entityId, tenantId },
+          select: { id: true, nome: true },
+        });
       default:
         return null;
     }
