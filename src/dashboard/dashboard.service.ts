@@ -278,6 +278,7 @@ export class DashboardService {
       funil,
       analises,
       documentacoes,
+      vgvMes,
       agendaHoje,
       comissao,
       metasAtivas,
@@ -311,6 +312,16 @@ export class DashboardService {
         by: ['status2'],
         where: docWhereCorretor,
         _count: { _all: true },
+      }),
+      this.prisma.documentacao.aggregate({
+        where: {
+          AND: [
+            docWhereCorretor,
+            documentacaoVendaNoPeriodoWhere(periodoMes),
+            { OR: [status2VendidoWhere(), { vgv: { gt: 0 } }] },
+          ],
+        },
+        _sum: { vgv: true },
       }),
       this.agendaService.list(
         {
@@ -397,7 +408,7 @@ export class DashboardService {
         ),
         vendidos: countStatusVendido(documentacoes),
         emAndamento: countStatusAndamento(documentacoes),
-        vgvVendidoMes: 0,
+        vgvVendidoMes: vgvMes._sum.vgv ?? 0,
       },
       comissao,
       agenda: {
