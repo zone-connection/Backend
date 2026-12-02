@@ -935,9 +935,6 @@ export class DocumentacaoService {
         }
         return documentacaoVinculadaAoCorretorWhere(requester.id);
       case Role.gerente: {
-        if (canImportVendasPlanilha(requester.role, requester.permissions)) {
-          return {};
-        }
         const teamCorretorIds =
           (await this.teamScope.getVisibleCorretorIds(requester)) ?? [];
         const teamActorIds = [...new Set([...teamCorretorIds, requester.id])];
