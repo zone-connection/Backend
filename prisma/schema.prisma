@@ -437,6 +437,8 @@ model User {
   cargo     String?
   /// CRECI do corretor/usuário, quando informado no cadastro.
   creci     String?
+  /// Percentual padrão usado ao lançar a comissão deste usuário. Opcional.
+  comissaoPercentual Decimal? @db.Decimal(7, 4)
   /// Código visível na imobiliária, usado na planilha de vendas. Ex.: USR01.
   /// Gerado na criação. O usuário não edita nem apaga.
   codigo    String

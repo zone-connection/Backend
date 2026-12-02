@@ -130,6 +130,7 @@ export class UsersService {
         cargo: dto.cargo,
         codigo: await nextUserCodigo(this.prisma, tenantId),
         creci,
+        comissaoPercentual: dto.comissaoPercentual ?? null,
         cpf: dto.cpf?.trim() || null,
         rg: dto.rg?.trim() || null,
         endereco: dto.endereco?.trim() || null,
@@ -606,6 +607,9 @@ export class UsersService {
         ...(dataNascimento !== undefined ? { dataNascimento } : {}),
         ...(dto.cargo !== undefined ? { cargo: dto.cargo } : {}),
         ...(creci !== undefined ? { creci } : {}),
+        ...(dto.comissaoPercentual !== undefined
+          ? { comissaoPercentual: dto.comissaoPercentual }
+          : {}),
         ...(dto.cpf !== undefined
           ? { cpf: dto.cpf === null ? null : dto.cpf.trim() || null }
           : {}),
