@@ -722,12 +722,17 @@ export function hasModuleVerb(
   if (stored?.actions?.[key] === false) return false;
   const effective = effectivePermissions(role, stored);
   if (effective.actions[key] === true) return true;
+  if (
+    moduleKey === 'documentacao' &&
+    stored?.modules?.documentacao === true
+  ) {
+    return true;
+  }
+  if (effective.actions[key] === false) return false;
   if (verb === 'view' && effective.modules[moduleKey] === true) return true;
-  return (
-    stored?.actions?.[key] === undefined &&
-    stored?.modules?.[moduleKey] === true &&
-    defaultsFromRole(role).modules[moduleKey] !== true
-  );
+  // Módulo salvo como ligado e verbo sem false explícito: a tela de
+  // permissões mostra Criar/Editar/Excluir ligados nesse caso.
+  return stored?.modules?.[moduleKey] === true;
 }
 
 export function isSensitiveApiWrite(rawPath: string, method: string): boolean {
