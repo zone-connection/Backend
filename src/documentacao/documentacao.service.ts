@@ -15,6 +15,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseUserCodigo } from '../common/utils/user-codigo';
+import { hasModuleVerb } from '../common/utils/user-permissions';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import {
@@ -324,7 +325,11 @@ export class DocumentacaoService {
 
   async create(dto: CreateDocumentacaoDto, requester: AuthenticatedUser) {
     const guided = await this.fichaGuiadaAtiva(requester);
-    if (requester.role === Role.corretor && !guided) {
+    if (
+      requester.role === Role.corretor &&
+      !guided &&
+      !hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'create')
+    ) {
       throw new ForbiddenException(
         'Corretores não cadastram documentação. Encaminhe o lead para análise.',
       );
@@ -655,7 +660,8 @@ export class DocumentacaoService {
       ? existing.autorId === requester.id
       : requester.role === Role.admin ||
         requester.role === Role.analista ||
-        requester.role === Role.gerente;
+        requester.role === Role.gerente ||
+        hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'edit');
     if (!allowed) {
       throw new ForbiddenException(
         guided
@@ -1183,9 +1189,13 @@ export class DocumentacaoService {
     return saved;
   }
 
-  /** Exclusão permanece restrita a admin e analista. */
+  /** Admin e analista, ou quem recebeu a ação Excluir em Documentação. */
   private canDeleteDocumentacao(requester: AuthenticatedUser): boolean {
-    return requester.role === Role.admin || requester.role === Role.analista;
+    return (
+      requester.role === Role.admin ||
+      requester.role === Role.analista ||
+      hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'delete')
+    );
   }
 
 
