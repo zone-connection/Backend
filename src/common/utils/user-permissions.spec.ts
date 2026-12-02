@@ -231,6 +231,24 @@ describe('permissões por usuário', () => {
     );
   });
 
+  it('documentação padrão do corretor libera o crud quando o módulo foi salvo ligado', () => {
+    const salvo = { modules: { documentacao: true }, actions: {} };
+    assert.equal(hasModuleVerb(Role.corretor, salvo, 'documentacao', 'create'), true);
+    assert.equal(hasModuleVerb(Role.corretor, salvo, 'documentacao', 'edit'), true);
+    assert.equal(hasModuleVerb(Role.corretor, salvo, 'documentacao', 'delete'), true);
+    assert.equal(
+      hasModuleVerb(
+        Role.corretor,
+        { modules: { documentacao: true }, actions: { 'documentacao.edit': false } },
+        'documentacao',
+        'edit',
+      ),
+      false,
+    );
+    assert.equal(hasModuleVerb(Role.corretor, null, 'documentacao', 'edit'), true);
+    assert.equal(hasModuleVerb(Role.corretor, null, 'documentacao', 'delete'), false);
+  });
+
   it('módulo concedido sem ações explícitas continua com acesso total', () => {
     const extra = { modules: { financeiro: true }, actions: {} };
     assert.equal(hasModuleVerb(Role.corretor, extra, 'financeiro', 'create'), true);

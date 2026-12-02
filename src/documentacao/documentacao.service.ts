@@ -656,12 +656,18 @@ export class DocumentacaoService {
 
     await this.assertCanView(id, tenantId, requester);
     const guided = await this.fichaGuiadaAtiva(requester);
-    const allowed = guided
-      ? existing.autorId === requester.id
-      : requester.role === Role.admin ||
-        requester.role === Role.analista ||
-        requester.role === Role.gerente ||
-        hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'edit');
+    const porPermissao = hasModuleVerb(
+      requester.role,
+      requester.permissions,
+      'documentacao',
+      'edit',
+    );
+    const allowed =
+      requester.role === Role.admin ||
+      requester.role === Role.analista ||
+      requester.role === Role.gerente ||
+      porPermissao ||
+      (guided && existing.autorId === requester.id);
     if (!allowed) {
       throw new ForbiddenException(
         guided
