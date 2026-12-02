@@ -15,6 +15,9 @@ export class ImportVendaLinhaDto {
   corretor!: string;
 
   @IsString()
+  identificador!: string;
+
+  @IsString()
   lead!: string;
 
   @IsOptional()

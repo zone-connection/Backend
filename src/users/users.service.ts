@@ -34,6 +34,7 @@ import { isCorretorLike } from '../common/utils/roles';
 import { hasUserModule } from '../common/utils/user-permissions';
 import { prismaTableOrderBy } from '../common/utils/table-sort';
 import { publicUserSelect, PublicUser } from '../common/utils/user-select';
+import { nextUserCodigo } from '../common/utils/user-codigo';
 import { normalizeCor } from '../common/utils/cor';
 import { AccountMailService } from '../mailer/account-mail.service';
 import {
@@ -127,6 +128,7 @@ export class UsersService {
         whatsapp: dto.whatsapp,
         dataNascimento: parseDataNascimento(dto.dataNascimento) ?? null,
         cargo: dto.cargo,
+        codigo: await nextUserCodigo(this.prisma, tenantId),
         creci,
         cpf: dto.cpf?.trim() || null,
         rg: dto.rg?.trim() || null,
@@ -310,6 +312,7 @@ export class UsersService {
         whatsapp: dto.whatsapp,
         dataNascimento: parseDataNascimento(dto.dataNascimento) ?? null,
         cargo: dto.cargo,
+        codigo: await nextUserCodigo(this.prisma, null),
         role: Role.super_admin,
         status: dto.status ?? UserStatus.ativo,
       },
@@ -417,6 +420,7 @@ export class UsersService {
               { cargo: { contains: query.search, mode: 'insensitive' } },
               { phone: { contains: query.search, mode: 'insensitive' } },
               { creci: { contains: query.search, mode: 'insensitive' } },
+              { codigo: { contains: query.search, mode: 'insensitive' } },
             ],
           }
         : {}),
