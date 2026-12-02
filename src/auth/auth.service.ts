@@ -792,6 +792,7 @@ export class AuthService {
       dataNascimento: user.dataNascimento,
       cargo: user.cargo,
       creci: user.creci,
+      comissaoPercentual: user.comissaoPercentual,
       codigo: user.codigo,
       cpf: user.cpf,
       rg: user.rg,
