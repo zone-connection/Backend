@@ -4662,6 +4662,7 @@ enum ArquivoVinculoTipo {
   processo
   financeiro_titulo
   financeiro_comissao
+  rh_candidato
 }
 
 enum ArquivoEventoTipo {
