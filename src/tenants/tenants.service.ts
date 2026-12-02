@@ -11,6 +11,7 @@ import { CatalogType, FunilTipo, MfaAuditEvent, MfaDecision, Prisma, Role, Tenan
 import * as bcrypt from 'bcryptjs';
 import { randomInt } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { nextUserCodigo } from '../common/utils/user-codigo';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { CreateTenantAdminDto } from './dto/create-tenant-admin.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
@@ -252,6 +253,7 @@ export class TenantsService {
             role: Role.admin,
             status: UserStatus.ativo,
             cargo: 'Administrador',
+            codigo: await nextUserCodigo(tx, tenant.id),
           },
           select: publicUserSelect,
         });
@@ -309,6 +311,7 @@ export class TenantsService {
             role: Role.admin,
             status: UserStatus.ativo,
             cargo: 'Administrador',
+            codigo: await nextUserCodigo(tx, tenantId),
           },
           select: publicUserSelect,
         });
@@ -756,6 +759,7 @@ export class TenantsService {
           cargo: dto.cargo,
           role: dto.role,
           status: dto.status ?? UserStatus.ativo,
+          codigo: await nextUserCodigo(tx, tenantId),
         },
         select: publicUserSelect,
       });

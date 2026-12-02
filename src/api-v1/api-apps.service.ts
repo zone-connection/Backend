@@ -14,6 +14,7 @@ import {
 import * as bcrypt from 'bcryptjs';
 import { SALT_ROUNDS } from '../config/security.constants';
 import { PrismaService } from '../prisma/prisma.service';
+import { nextUserCodigo } from '../common/utils/user-codigo';
 import { assertScopes, type ApiScope } from './api-scopes';
 import { API_TECNICO_NOME, emailTecnico } from './api-tecnico';
 import { generateClientId, generateClientSecret } from './api-token';
@@ -247,6 +248,7 @@ export class ApiAppsService {
         email,
         password: await bcrypt.hash(senha, SALT_ROUNDS),
         role: Role.assistente,
+        codigo: await nextUserCodigo(tx, tenantId),
         status: UserStatus.ativo,
         permissions: {},
       },
