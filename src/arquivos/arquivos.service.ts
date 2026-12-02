@@ -316,6 +316,30 @@ export class ArquivosService {
     return updated;
   }
 
+  private async garantirTagConjuge(tenantId: string, userId: string) {
+    const slug = 'conjuge';
+    const existing = await this.prisma.documentoTag.findFirst({
+      where: { tenantId, slug },
+    });
+    if (existing) {
+      if (!existing.active) {
+        return this.prisma.documentoTag.update({
+          where: { id: existing.id },
+          data: { active: true },
+        });
+      }
+      return existing;
+    }
+    return this.prisma.documentoTag.create({
+      data: {
+        tenantId,
+        nome: 'Cônjuge',
+        slug,
+        createdById: userId,
+      },
+    });
+  }
+
   serialize(row: {
     id: string;
     nomeExibicao: string;
@@ -427,6 +451,7 @@ export class ArquivosService {
     nomeExibicao: string;
     categoria: ArquivoCategoria;
     tagIds: string[];
+    titular?: 'proponente' | 'conjuge';
     extraVinculos?: { entityType: ArquivoVinculoTipo; entityId: string }[];
   }) {
     const { user, file } = params;
@@ -452,13 +477,9 @@ export class ArquivosService {
       );
     }
     const tagIds = [...new Set(params.tagIds.filter(Boolean))];
-    if (
-      tagIds.length === 0 &&
-      params.entityType !== ArquivoVinculoTipo.processo &&
-      params.entityType !== ArquivoVinculoTipo.financeiro_titulo &&
-      params.entityType !== ArquivoVinculoTipo.financeiro_comissao
-    ) {
-      throw new BadRequestException('Selecione pelo menos uma tag.');
+    if (params.titular === 'conjuge') {
+      const conjuge = await this.garantirTagConjuge(tenantId, user.id);
+      if (!tagIds.includes(conjuge.id)) tagIds.push(conjuge.id);
     }
     const tags =
       tagIds.length === 0
@@ -608,7 +629,15 @@ export class ArquivosService {
     if (dto.tagIds) {
       const tagIds = [...new Set(dto.tagIds)];
       if (tagIds.length === 0) {
-        throw new BadRequestException('Selecione pelo menos uma tag.');
+        await this.prisma.arquivoDocumentoTag.deleteMany({
+          where: { arquivoId: id },
+        });
+        return this.serialize(
+          await this.prisma.arquivoDocumento.findFirstOrThrow({
+            where: { id },
+            include: arquivoInclude,
+          }),
+        );
       }
       const tags = await this.prisma.documentoTag.findMany({
         where: { tenantId, id: { in: tagIds } },
