@@ -12,6 +12,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { IsUUID } from 'class-validator';
 import { Role } from '@prisma/client';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -40,6 +41,11 @@ import {
   DistribuirCorretoresDto,
   DistribuirEquipesDto,
 } from './dto/distribuir-leads.dto';
+
+class RestaurarLeadDto {
+  @IsUUID()
+  corretorId!: string;
+}
 
 /**
  * Leads / clientes. Acessível a qualquer usuário autenticado; a visibilidade é
@@ -318,6 +324,18 @@ export class LeadsController {
     @CurrentUser() requester: AuthenticatedUser,
   ) {
     return this.leadsService.removeInteresse(id, interesseId, requester);
+  }
+
+  /** Devolve um lead perdido ao funil, no corretor escolhido. */
+  @Post(':id/restaurar')
+  @UseGuards(RolesGuard)
+  @Roles(Role.admin, Role.gerente)
+  restaurar(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RestaurarLeadDto,
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.leadsService.restaurar(id, dto.corretorId, requester);
   }
 
   /** Soft-delete operacional: lead vai para Leads Perdidos. */
