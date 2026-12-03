@@ -2334,6 +2334,66 @@ export class LeadsService {
     return this.decorateOne(updated, requester);
   }
 
+  /** Tira o lead de Leads perdidos e devolve ao início do funil, no corretor escolhido. */
+  async restaurar(
+    id: string,
+    corretorId: string,
+    requester: AuthenticatedUser,
+  ): Promise<LeadEntity> {
+    const tenantId = requireTenantId(requester);
+    if (!corretorId?.trim()) {
+      throw new BadRequestException('Selecione o corretor que vai receber o lead.');
+    }
+    const existing = await this.prisma.lead.findFirst({
+      where: { id, tenantId, perdidoAt: { not: null } },
+      select: leadSelect,
+    });
+    if (!existing) {
+      throw new NotFoundException('Lead perdido não encontrado.');
+    }
+    const corretor = await this.prisma.user.findFirst({
+      where: {
+        id: corretorId,
+        tenantId,
+        status: UserStatus.ativo,
+        role: { in: [Role.corretor, Role.treinee, Role.gerente] },
+      },
+      select: { id: true, equipeId: true },
+    });
+    if (!corretor) {
+      throw new BadRequestException('Corretor inválido para receber o lead.');
+    }
+    const placement = await this.funis.comercialPlacement(tenantId);
+    const timing = await this.monitoramento.stageChangeData(
+      tenantId,
+      placement.stage,
+      new Date(),
+      placement.funilId,
+    );
+    const updated = await this.prisma.lead.update({
+      where: { id },
+      data: {
+        funilId: placement.funilId,
+        stage: placement.stage,
+        ...(timing ?? {}),
+        perdidoAt: null,
+        motivoPerda: null,
+        perdidoPorId: null,
+        corretorId: corretor.id,
+        equipeId: corretor.equipeId,
+        roletaPrazoAt: null,
+        roletaRedistribuido: false,
+      },
+      select: leadSelect,
+    });
+    void this.leadNotify.notifyAssigned({
+      tenantId,
+      userId: corretor.id,
+      lead: this.notifySnapshot(updated),
+    });
+    return this.decorateOne(updated, requester);
+  }
+
   /**
    * Soft-delete em lote: um único update, sem decorate por item
    * (o decorate individual estoura timeout/CPU em dezenas de leads).
