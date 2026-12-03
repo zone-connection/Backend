@@ -37,6 +37,14 @@ describe('mapMetaLeadFields', () => {
     assert.equal(mapped.extraTags.includes('Faixa de renda: R$ 2.850 a R$ 4.700'), true);
   });
 
+  it('formata faixa da Meta quando os espaços vieram como underline', () => {
+    const mapped = mapMetaLeadFields([
+      { name: 'full_name', values: ['Kamila'] },
+      { name: 'Qual sua renda?', values: ['R$ 2.850_à_4.700'] },
+    ]);
+    assert.equal(mapped.rendaFaixa, 'R$ 2.850 a R$ 4.700');
+  });
+
   it('descobre telefone e e-mail pelo valor se o nome do campo for livre', () => {
     const mapped = mapMetaLeadFields([
       { name: 'full_name', values: ['Ana'] },

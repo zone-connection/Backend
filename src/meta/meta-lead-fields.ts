@@ -130,7 +130,11 @@ function parseIncome(raw: string | null): { renda: number | null; faixa: string 
     .map((parte) => parseMoney(parte))
     .filter((n): n is number => n != null);
   if (valores.length >= 2) {
-    return { renda: null, faixa: raw.trim().slice(0, 80) };
+    const fmt = (n: number) => `R$ ${Math.trunc(n).toLocaleString('pt-BR')}`;
+    return {
+      renda: null,
+      faixa: `${fmt(valores[0]!)} a ${fmt(valores[1]!)}`.slice(0, 80),
+    };
   }
   return { renda: parseMoney(raw), faixa: null };
 }
