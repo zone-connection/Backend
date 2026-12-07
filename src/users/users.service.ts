@@ -52,6 +52,7 @@ import {
   tenantTemTarefas,
 } from '../tenants/tenant-plan';
 import { sanitizeUserPermissions } from '../common/utils/user-permissions';
+import { normalizePasswordPlain } from '../common/utils/password-plain';
 
 export interface PaginatedUsers {
   data: PublicUser[];
@@ -833,8 +834,9 @@ export class UsersService {
   ): Promise<{ user: PublicUser; temporaryPassword?: string }> {
     if (requester.role === Role.super_admin) {
       await this.ensurePlatformSuperAdmin(id);
-      const temporaryPassword = password ? undefined : this.generatePassword();
-      const finalPassword = password ?? temporaryPassword!;
+      const chosen = normalizePasswordPlain(password);
+      const temporaryPassword = chosen ? undefined : this.generatePassword();
+      const finalPassword = chosen ?? temporaryPassword!;
       const user = await this.prisma.user.update({
         where: { id },
         data: {
@@ -867,8 +869,9 @@ export class UsersService {
 
     await this.ensureCanResetPassword(requester, target);
 
-    const temporaryPassword = password ? undefined : this.generatePassword();
-    const finalPassword = password ?? temporaryPassword!;
+    const chosen = normalizePasswordPlain(password);
+    const temporaryPassword = chosen ? undefined : this.generatePassword();
+    const finalPassword = chosen ?? temporaryPassword!;
 
     const user = await this.prisma.user.update({
       where: { id },

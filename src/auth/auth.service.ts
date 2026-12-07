@@ -43,6 +43,7 @@ import {
   SALT_ROUNDS,
 } from '../config/security.constants';
 import { formatLockoutWait, lockoutWaitMinutes } from './login-lockout';
+import { normalizePasswordPlain } from '../common/utils/password-plain';
 import { JwtPayload } from './strategies/jwt.strategy';
 import { UpdateAppearanceDto } from './dto/update-appearance.dto';
 import { sanitizeUserPermissions } from '../common/utils/user-permissions';
@@ -117,6 +118,7 @@ export class AuthService {
     tenantSlug?: string,
   ): Promise<LoginOutcome> {
     const normalizedEmail = email.toLowerCase().trim();
+    password = normalizePasswordPlain(password) ?? password;
 
     // O bloqueio é contado por e-mail na trilha de auditoria — vale também
     // para e-mails inexistentes, então a resposta é idêntica nos dois casos
@@ -569,12 +571,15 @@ export class AuthService {
       throw new UnauthorizedException('Usuário não encontrado.');
     }
 
-    const matches = await bcrypt.compare(currentPassword, user.password);
+    const current = normalizePasswordPlain(currentPassword) ?? currentPassword;
+    const next = normalizePasswordPlain(newPassword) ?? newPassword;
+
+    const matches = await bcrypt.compare(current, user.password);
     if (!matches) {
       throw new UnauthorizedException('Senha atual incorreta.');
     }
 
-    if (await bcrypt.compare(newPassword, user.password)) {
+    if (await bcrypt.compare(next, user.password)) {
       throw new UnauthorizedException(
         'A nova senha deve ser diferente da atual.',
       );
@@ -584,8 +589,12 @@ export class AuthService {
     await this.prisma.user.update({
       where: { id: userId },
       data: {
-        password: await bcrypt.hash(newPassword, SALT_ROUNDS),
+        password: await bcrypt.hash(next, SALT_ROUNDS),
         hashedRefreshToken: null,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        passwordResetToken: null,
+        passwordResetExpires: null,
       },
     });
   }
