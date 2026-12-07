@@ -13,6 +13,7 @@ import {
   PASSWORD_REGEX,
   PASSWORD_RULE_MESSAGE,
 } from '../../config/security.constants';
+import { TrimPassword } from '../../common/utils/password-plain';
 
 /** Super admin cria usuário em um tenant (pode ultrapassar a cota base). */
 export class CreateTenantUserDto {
@@ -26,6 +27,7 @@ export class CreateTenantUserDto {
   email!: string;
 
   @IsOptional()
+  @TrimPassword()
   @IsString()
   @MaxLength(72, { message: 'A senha deve ter no máximo 72 caracteres.' })
   @Matches(PASSWORD_REGEX, { message: PASSWORD_RULE_MESSAGE })

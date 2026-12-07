@@ -26,6 +26,7 @@ import {
 } from '../common/utils/tenant-branding';
 import { publicUserSelect } from '../common/utils/user-select';
 import { SALT_ROUNDS } from '../config/security.constants';
+import { normalizePasswordPlain } from '../common/utils/password-plain';
 import {
   DEFAULT_FUNIL_NAME,
   DEFAULT_FUNNEL_STAGES,
@@ -413,7 +414,7 @@ export class TenantsService {
       );
     }
 
-    const chosen = password?.trim() || undefined;
+    const chosen = normalizePasswordPlain(password);
     const temporaryPassword = chosen ? undefined : this.generateTemporaryPassword();
     const hashed = await bcrypt.hash(chosen ?? temporaryPassword!, SALT_ROUNDS);
     const updated = await this.prisma.user.updateMany({
