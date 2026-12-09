@@ -106,12 +106,7 @@ function papelPorNome(
   ) {
     return FunilEtapaPapel.venda;
   }
-  if (
-    nome === 'perdido' ||
-    nome === 'perdida' ||
-    id === 'perdido' ||
-    id === 'perdida'
-  ) {
+  if (/perdid|perda/.test(nome) || /perdid|perda/.test(id)) {
     return FunilEtapaPapel.perdido;
   }
   return null;

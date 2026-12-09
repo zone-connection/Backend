@@ -450,6 +450,13 @@ export class FunisService {
     if (dto.active !== undefined) data.active = dto.active;
     if (dto.papel !== undefined) data.papel = dto.papel;
     if (dto.prazoValor !== undefined) data.prazoValor = dto.prazoValor;
+    const nomeEtapa = (dto.label?.trim() || etapa.label).toLowerCase();
+    const idEtapa = etapa.slug.toLowerCase();
+    const etapaPerdida =
+      nextPapel === FunilEtapaPapel.perdido ||
+      /perdid|perda/.test(nomeEtapa) ||
+      /perdid|perda/.test(idEtapa);
+    if (etapaPerdida) data.prazoValor = null;
     if (dto.prazoUnidade !== undefined) data.prazoUnidade = dto.prazoUnidade;
     if (dto.alertaAntecedenciaPercent !== undefined) {
       data.alertaAntecedenciaPercent = dto.alertaAntecedenciaPercent;
