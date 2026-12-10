@@ -614,9 +614,9 @@ export class TenantsService {
   }
 
   /**
-   * Apaga leads, usuários, financeiro e o restante do tenant.
-   * Mantém o cadastro da imobiliária e as integrações já conectadas
-   * (Meta, OZap, Órulo, Grupo ZAP, autorização e webhook da API).
+   * Apaga leads, equipe, financeiro e o restante do tenant.
+   * Mantém o administrador, o cadastro da imobiliária e as integrações
+   * já conectadas (Meta, OZap, Órulo, Grupo ZAP, autorização e webhook da API).
    */
   async purgeData(id: string) {
     if (id === PLATFORM_TENANT_ID) {
@@ -805,7 +805,11 @@ BEGIN
       WHERE c.table_schema = 'public' AND c.column_name = 'tenantId'
     LOOP
       BEGIN
-        EXECUTE format('DELETE FROM %I WHERE "tenantId" = $1', r.table_name) USING tid;
+        IF r.table_name = 'users' THEN
+          EXECUTE 'DELETE FROM users WHERE "tenantId" = $1 AND role <> ''admin''' USING tid;
+        ELSE
+          EXECUTE format('DELETE FROM %I WHERE "tenantId" = $1', r.table_name) USING tid;
+        END IF;
         GET DIAGNOSTICS n = ROW_COUNT;
         moved := moved + n;
       EXCEPTION WHEN foreign_key_violation THEN
@@ -828,8 +832,13 @@ BEGIN
     JOIN purge_reach reach ON reach.table_name = c.table_name
     WHERE c.table_schema = 'public' AND c.column_name = 'tenantId'
   LOOP
-    EXECUTE format('SELECT count(*)::int FROM %I WHERE "tenantId" = $1', r.table_name)
-      INTO n USING tid;
+    IF r.table_name = 'users' THEN
+      EXECUTE 'SELECT count(*)::int FROM users WHERE "tenantId" = $1 AND role <> ''admin'''
+        INTO n USING tid;
+    ELSE
+      EXECUTE format('SELECT count(*)::int FROM %I WHERE "tenantId" = $1', r.table_name)
+        INTO n USING tid;
+    END IF;
     IF n > 0 THEN
       INSERT INTO purge_leftover (table_name, remaining) VALUES (r.table_name, n);
     END IF;
