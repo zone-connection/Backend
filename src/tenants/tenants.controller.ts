@@ -54,6 +54,13 @@ export class TenantsController {
     return this.tenantsService.create(dto);
   }
 
+  /** Apaga os dados do tenant e mantém o cadastro da imobiliária. */
+  @Post(':id/purge-data')
+  @Roles(Role.super_admin)
+  purgeData(@Param('id', ParseUUIDPipe) id: string) {
+    return this.tenantsService.purgeData(id);
+  }
+
   /** Popula o tenant com dados fictícios variados (demonstração). */
   @Post(':id/demo-data')
   populateDemoData(
