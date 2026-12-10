@@ -278,10 +278,12 @@ export class TenantsService {
   async createInitialAdmin(tenantId: string, dto: CreateTenantAdminDto = {}) {
     await this.ensureExists(tenantId);
 
-    const userCount = await this.prisma.user.count({ where: { tenantId } });
-    if (userCount > 0) {
+    const adminCount = await this.prisma.user.count({
+      where: { tenantId, role: Role.admin },
+    });
+    if (adminCount > 0) {
       throw new ConflictException(
-        'Este tenant já possui usuários. Entre como admin do tenant para gerenciar a equipe.',
+        'Este tenant já possui um administrador.',
       );
     }
 
