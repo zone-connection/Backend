@@ -220,6 +220,7 @@ model Tenant {
   leads             Lead[]
   inscricoesCampanha LeadInscricaoCampanha[]
   integracaoChamadas IntegracaoChamada[]
+  discadorConexao   TenantDiscadorConexao?
   apiAutorizacoes ApiAutorizacao[]
   apiWebhookDestinos ApiWebhookDestino[]
   apiWebhookEventos ApiWebhookEvento[]
@@ -914,6 +915,24 @@ model IntegracaoChamada {
   @@unique([tenantId, externalId])
   @@index([tenantId, leadId])
   @@map("integracao_chamadas")
+}
+
+/// Credencial da 3C para puxar ligações e gravações do tenant.
+model TenantDiscadorConexao {
+  id             String    @id @default(uuid())
+  tenantId       String    @unique
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  dominio        String
+  token          String
+  campanhaId     String
+  pagina         Int       @default(1)
+  ativo          Boolean   @default(true)
+  sincronizadoEm DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("tenant_discador_conexoes")
 }
 
 /// Empreendimentos de interesse do contato. Remover da lista ativa não apaga o registro.
