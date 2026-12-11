@@ -349,6 +349,19 @@ describe('HTTP Grupo OLX', () => {
     assert.ok(state.leads[0]?.tags.includes('Usados'));
     assert.equal(state.interessados.length, 1);
 
+    const viaFeedUrl = await fetch(`${base}/api/feeds/grupozap/${anuncianteId}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: authHeader() },
+      body: JSON.stringify({
+        ...adLead,
+        originLeadId: 'lead-no-feed-url',
+        clientListingId: 'FLEDMD',
+        transactionType: 'RENT',
+      }),
+    });
+    assert.equal(viaFeedUrl.status, 200);
+    assert.equal(state.leads.length, 2);
+
     const duplicate = await fetch(`${base}/api/grupozap/lead/${anuncianteId}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: authHeader() },
@@ -357,7 +370,7 @@ describe('HTTP Grupo OLX', () => {
     assert.equal(duplicate.status, 200);
     const duplicateBody = (await duplicate.json()) as { duplicate: boolean };
     assert.equal(duplicateBody.duplicate, true);
-    assert.equal(state.leads.length, 1);
+    assert.equal(state.leads.length, 2);
   });
 
   it('aceita lead MCMV sem anúncio na URL do anunciante', async () => {
