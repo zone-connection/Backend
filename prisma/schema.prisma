@@ -239,6 +239,7 @@ model Tenant {
   agendamentos      Agendamento[]
   notificacoes      Notificacao[]
   metas             Meta[]
+  metaRecorrencias  MetaRecorrencia[]
   metaConnections   TenantMetaConnection[]
   metaOAuthPending  TenantMetaOAuthPending[]
   ozapConnections   TenantOzapConnection[]
@@ -591,6 +592,10 @@ model User {
 
   // Metas criadas pelo próprio corretor, gerente ou administração.
   metasCriadas Meta[] @relation("MetaCriador")
+
+  metaRecorrenciasComoCorretor MetaRecorrencia[] @relation("MetaRecorrenciaCorretor")
+  metaRecorrenciasComoGerente MetaRecorrencia[] @relation("MetaRecorrenciaGerente")
+  metaRecorrenciasCriadas MetaRecorrencia[] @relation("MetaRecorrenciaCriador")
 
   comissoesComoCorretor FinanceiroComissao[] @relation("ComissaoCorretor")
   comissoesComoGerente  FinanceiroComissao[] @relation("ComissaoGerente")
@@ -3739,20 +3744,56 @@ model Meta {
   tipo    MetaTipo
   periodo MetaPeriodo
   titulo  String      @default("")
-  valor   Int
+  valor   Decimal @db.Decimal(14, 2)
 
   inicio DateTime
   fim    DateTime
+
+  recorrenciaId String?
+  recorrencia   MetaRecorrencia? @relation(fields: [recorrenciaId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([tenantId])
+  @@index([recorrenciaId, inicio])
   @@index([escopo])
   @@index([corretorId, inicio, fim])
   @@index([gerenteId, inicio, fim])
   @@index([criadorId])
   @@map("metas")
+}
+
+/// Definição reutilizada para gerar a meta de cada período.
+model MetaRecorrencia {
+  id       String @id @default(uuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  escopo MetaEscopo
+
+  corretorId String?
+  corretor   User?   @relation("MetaRecorrenciaCorretor", fields: [corretorId], references: [id], onDelete: Cascade)
+
+  gerenteId String?
+  gerente   User?   @relation("MetaRecorrenciaGerente", fields: [gerenteId], references: [id], onDelete: Cascade)
+
+  criadorId String
+  criador   User   @relation("MetaRecorrenciaCriador", fields: [criadorId], references: [id], onDelete: Cascade)
+
+  origem  MetaOrigem
+  tipo    MetaTipo
+  periodo MetaPeriodo
+  valor   Decimal @db.Decimal(14, 2)
+  ativa   Boolean @default(true)
+
+  metas Meta[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, ativa])
+  @@map("meta_recorrencias")
 }
 
 /// Tipo de parceiro no módulo financeiro.

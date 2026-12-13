@@ -7,5 +7,6 @@ import { MetasService } from './metas.service';
   imports: [EquipesModule],
   controllers: [MetasController],
   providers: [MetasService],
+  exports: [MetasService],
 })
 export class MetasModule {}

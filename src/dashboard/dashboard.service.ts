@@ -50,6 +50,7 @@ import { AgendaService } from '../agenda/agenda.service';
 import { contarVisitasEReunioes } from '../metas/visitas-reunioes';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { FunisService } from '../funis/funis.service';
+import { MetasService } from '../metas/metas.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   janelaPeriodoBrasil,
@@ -238,6 +239,7 @@ export class DashboardService {
     private readonly agendaService: AgendaService,
     private readonly teamScope: TeamScopeService,
     private readonly funis: FunisService,
+    private readonly metas: MetasService,
   ) {}
 
   async resumoCorretor(requester: AuthenticatedUser) {
@@ -436,17 +438,18 @@ export class DashboardService {
       metas: metasAtivas.map((meta) => {
         const progresso = metaPorId.get(meta.id);
         const atual = progresso?.atual ?? 0;
+        const valorMeta = Number(meta.valor);
         const percentual =
-          meta.valor === 0
+          valorMeta === 0
             ? 0
-            : Math.min(100, Math.round((atual / meta.valor) * 100));
+            : Math.min(100, Math.round((atual / valorMeta) * 100));
         return {
           id: meta.id,
           titulo: meta.titulo?.trim() || null,
           tipo: meta.tipo,
           periodo: meta.periodo,
           escopo: meta.escopo,
-          valor: meta.valor,
+          valor: valorMeta,
           atual,
           percentual,
         };
@@ -545,6 +548,7 @@ export class DashboardService {
     ]);
 
     const tenantId = requireTenantId(requester);
+    await this.metas.materializar(tenantId);
     const windows = janelasBrasil({
       mes: filtros.mes,
       ano: filtros.ano,
@@ -2107,7 +2111,7 @@ export class DashboardService {
     metas: Array<{
       id: string;
       tipo: MetaTipo;
-      valor: number;
+      valor: number | { toNumber(): number };
       inicio: Date;
       fim: Date;
       corretorId: string | null;
@@ -2181,12 +2185,14 @@ export class DashboardService {
                 ? (agg.vendas.get(corretorId) ?? 0)
                 : (agg.vgv.get(corretorId) ?? 0);
           }
+          const valor = Number(meta.valor);
           return {
             id: meta.id,
             tipo: meta.tipo,
-            valor: meta.valor,
+            valor,
             atual,
-            percentual: Math.min(100, Math.round((atual / meta.valor) * 100)),
+            percentual:
+              valor <= 0 ? 0 : Math.min(100, Math.round((atual / valor) * 100)),
             corretorId,
             corretorNome: corretor.name,
             equipeId: corretor.equipeId,
@@ -2254,12 +2260,16 @@ export class DashboardService {
               else atual += Number(doc.vgv ?? 0);
             }
           }
+          const valorMeta = Number(meta.valor);
           return {
             id: meta.id,
             tipo: meta.tipo,
-            valor: meta.valor,
+            valor: valorMeta,
             atual,
-            percentual: Math.min(100, Math.round((atual / meta.valor) * 100)),
+            percentual:
+              valorMeta <= 0
+                ? 0
+                : Math.min(100, Math.round((atual / valorMeta) * 100)),
             corretorId: meta.id,
             corretorNome: tipoLabel[meta.tipo] ?? meta.tipo,
             equipeId: null as string | null,
@@ -2272,13 +2282,21 @@ export class DashboardService {
 
     const porEquipe = new Map<
       string,
-      { equipeId: string; nome: string; meta: number; atual: number }
+      {
+        equipeId: string;
+        nome: string;
+        meta: number;
+        atual: number;
+        tipos: Set<string>;
+      }
     >();
     let metaImob = 0;
     let atualImob = 0;
+    const tiposImob = new Set<string>();
     for (const item of items) {
       metaImob += item.valor;
       atualImob += item.atual;
+      tiposImob.add(item.tipo);
       if (!item.equipeId && item.corretorId === item.id) {
         // Meta de imobiliária/solo — entra só no consolidado.
         continue;
@@ -2290,22 +2308,32 @@ export class DashboardService {
         nome,
         meta: 0,
         atual: 0,
+        tipos: new Set<string>(),
       };
       cur.meta += item.valor;
       cur.atual += item.atual;
+      cur.tipos.add(item.tipo);
       porEquipe.set(key, cur);
     }
+
+    const tipoUnico = (tipos: Set<string>) =>
+      tipos.size === 1 ? [...tipos][0] : null;
 
     return {
       corretores: items,
       equipes: [...porEquipe.values()].map((e) => ({
-        ...e,
+        equipeId: e.equipeId,
+        nome: e.nome,
+        meta: e.meta,
+        atual: e.atual,
+        tipo: tipoUnico(e.tipos),
         percentual:
           e.meta === 0 ? 0 : Math.min(100, Math.round((e.atual / e.meta) * 100)),
       })),
       imobiliaria: {
         meta: metaImob,
         atual: atualImob,
+        tipo: tipoUnico(tiposImob),
         percentual:
           metaImob === 0
             ? 0
@@ -2480,6 +2508,7 @@ export class DashboardService {
     ]);
 
     const tenantId = requireTenantId(requester);
+    await this.metas.materializar(tenantId);
     const { mesAtual, mesAnterior, agora } = janelasBrasil({
       mes: filtros.mes,
       ano: filtros.ano,
