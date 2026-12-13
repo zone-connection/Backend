@@ -67,6 +67,8 @@ const propostaSelect = {
   sinaisDatas: true,
   sinaisNomes: true,
   intercaladasDatas: true,
+  preChavesDatas: true,
+  posChavesDatas: true,
   apartado: true,
   preChaves: true,
   posChaves: true,
@@ -418,6 +420,8 @@ export class PropostasService {
         sinaisDatas: dto.sinaisDatas ?? [],
         sinaisNomes: dto.sinaisNomes ?? [],
         intercaladasDatas: dto.intercaladasDatas ?? [],
+        preChavesDatas: dto.preChavesDatas ?? [],
+        posChavesDatas: dto.posChavesDatas ?? [],
         apartado: dto.apartado ?? null,
         preChaves: dto.preChaves ?? [],
         posChaves: dto.posChaves ?? [],
@@ -481,6 +485,10 @@ export class PropostasService {
     if (dto.sinaisNomes !== undefined) data.sinaisNomes = dto.sinaisNomes;
     if (dto.intercaladasDatas !== undefined)
       data.intercaladasDatas = dto.intercaladasDatas;
+    if (dto.preChavesDatas !== undefined)
+      data.preChavesDatas = dto.preChavesDatas;
+    if (dto.posChavesDatas !== undefined)
+      data.posChavesDatas = dto.posChavesDatas;
     if (dto.apartado !== undefined) data.apartado = dto.apartado;
     if (dto.preChaves !== undefined) data.preChaves = dto.preChaves;
     if (dto.posChaves !== undefined) data.posChaves = dto.posChaves;

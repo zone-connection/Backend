@@ -1837,6 +1837,10 @@ model Proposta {
   sinaisNomes    String[] @default([])
   /// Data opcional de cada intercalada, alinhada a `intercaladas`.
   intercaladasDatas String[] @default([])
+  /// Data opcional de cada pré-chave, alinhada a `preChaves`.
+  preChavesDatas String[] @default([])
+  /// Data opcional de cada pós-chave, alinhada a `posChaves`.
+  posChavesDatas String[] @default([])
   apartado       Int?
   /// Parcelas pré-chaves (vários valores).
   preChaves      Int[] @default([])

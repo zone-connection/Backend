@@ -295,6 +295,16 @@ export class UpdatePropostaDto {
   intercaladasDatas?: string[];
 
   @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  preChavesDatas?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  posChavesDatas?: string[];
+
+  @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== undefined)
   @Transform(toOptionalInt)
   @IsInt({ message: "FGTS inválido." })
