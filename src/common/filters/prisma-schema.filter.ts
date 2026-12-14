@@ -8,17 +8,25 @@ import { Prisma } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { isMissingDatabaseObject } from '../../prisma/schema-repair';
 
-@Catch(Prisma.PrismaClientKnownRequestError)
+@Catch(
+  Prisma.PrismaClientKnownRequestError,
+  Prisma.PrismaClientUnknownRequestError,
+  Prisma.PrismaClientValidationError,
+)
 export class PrismaSchemaExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(PrismaSchemaExceptionFilter.name);
 
-  catch(exception: Prisma.PrismaClientKnownRequestError, host: ArgumentsHost) {
+  catch(exception: Error, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
+    const code =
+      exception instanceof Prisma.PrismaClientKnownRequestError
+        ? exception.code
+        : exception.name;
 
     this.logger.error(
-      `Prisma ${exception.code} em ${request?.method ?? '?'} ${request?.originalUrl ?? '?'}: ${exception.message}`,
+      `Prisma ${code} em ${request?.method ?? '?'} ${request?.originalUrl ?? '?'}: ${exception.message}`,
     );
 
     if (response.headersSent) return;
@@ -28,7 +36,10 @@ export class PrismaSchemaExceptionFilter implements ExceptionFilter {
       return;
     }
 
-    const message = prismaErrorMessage(exception);
+    const message =
+      exception instanceof Prisma.PrismaClientKnownRequestError
+        ? prismaErrorMessage(exception)
+        : 'Não foi possível concluir a operação.';
     response.status(500).json({ statusCode: 500, message });
   }
 }

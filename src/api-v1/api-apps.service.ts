@@ -2,6 +2,7 @@ import { randomBytes } from 'crypto';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import {
@@ -18,12 +19,47 @@ import { nextUserCodigo } from '../common/utils/user-codigo';
 import { assertScopes, type ApiScope } from './api-scopes';
 import { API_TECNICO_NOME, emailTecnico } from './api-tecnico';
 import { generateClientId, generateClientSecret } from './api-token';
+import { isMissingDatabaseObject } from '../prisma/schema-repair';
 
 @Injectable()
 export class ApiAppsService {
+  private readonly logger = new Logger(ApiAppsService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
-  listar() {
+  async listar() {
+    try {
+      return await this.listarCompleto();
+    } catch (error) {
+      if (!isMissingDatabaseObject(error)) throw error;
+      this.logger.error(
+        `Lista de aplicações sem webhooks: ${error instanceof Error ? error.message : error}`,
+      );
+      const apps = await this.prisma.apiAplicacao.findMany({
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          nome: true,
+          descricao: true,
+          status: true,
+          clientId: true,
+          createdAt: true,
+          autorizacoes: {
+            select: {
+              id: true,
+              tenantId: true,
+              scopes: true,
+              status: true,
+              tenant: { select: { name: true, slug: true } },
+            },
+          },
+        },
+      });
+      return apps.map((app) => ({ ...app, webhooks: [] }));
+    }
+  }
+
+  private listarCompleto() {
     return this.prisma.apiAplicacao.findMany({
       orderBy: { createdAt: 'desc' },
       select: {
