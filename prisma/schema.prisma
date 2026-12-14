@@ -1857,6 +1857,17 @@ model Proposta {
   /// Desconto do empreendimento (R$), à parte da composição.
   desconto       Int?
 
+  /// Despesas da aquisição. Tudo opcional; gratuidade zera o valor no PDF.
+  itbi              Int?
+  itbiGratis        Boolean @default(false)
+  registro          Int?
+  registroGratis    Boolean @default(false)
+  tac               Int?
+  incc              Int?
+  evolucaoParcelas  Int?
+  evolucaoInicial   Int?
+  evolucaoFinal     Int?
+
   status    PropostaStatus @default(rascunho)
   validade  DateTime?
   enviadaEm DateTime?

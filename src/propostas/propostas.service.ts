@@ -79,6 +79,15 @@ const propostaSelect = {
   parcelaCaixa: true,
   financiamento: true,
   desconto: true,
+  itbi: true,
+  itbiGratis: true,
+  registro: true,
+  registroGratis: true,
+  tac: true,
+  incc: true,
+  evolucaoParcelas: true,
+  evolucaoInicial: true,
+  evolucaoFinal: true,
   status: true,
   validade: true,
   enviadaEm: true,
@@ -432,6 +441,15 @@ export class PropostasService {
         parcelaCaixa: dto.parcelaCaixa ?? null,
         financiamento: dto.financiamento ?? null,
         desconto: dto.desconto ?? null,
+        itbi: dto.itbi ?? null,
+        itbiGratis: dto.itbiGratis ?? false,
+        registro: dto.registro ?? null,
+        registroGratis: dto.registroGratis ?? false,
+        tac: dto.tac ?? null,
+        incc: dto.incc ?? null,
+        evolucaoParcelas: dto.evolucaoParcelas ?? null,
+        evolucaoInicial: dto.evolucaoInicial ?? null,
+        evolucaoFinal: dto.evolucaoFinal ?? null,
         status,
         validade: parseOptionalDate(dto.validade) ?? null,
         enviadaEm:
@@ -499,6 +517,19 @@ export class PropostasService {
     if (dto.parcelaCaixa !== undefined) data.parcelaCaixa = dto.parcelaCaixa;
     if (dto.financiamento !== undefined) data.financiamento = dto.financiamento;
     if (dto.desconto !== undefined) data.desconto = dto.desconto;
+    if (dto.itbiGratis !== undefined) data.itbiGratis = dto.itbiGratis;
+    if (dto.itbi !== undefined) data.itbi = dto.itbi;
+    if (dto.registroGratis !== undefined) data.registroGratis = dto.registroGratis;
+    if (dto.registro !== undefined) data.registro = dto.registro;
+    if (dto.tac !== undefined) data.tac = dto.tac;
+    if (dto.incc !== undefined) data.incc = dto.incc;
+    if (dto.evolucaoParcelas !== undefined) {
+      data.evolucaoParcelas = dto.evolucaoParcelas;
+    }
+    if (dto.evolucaoInicial !== undefined) {
+      data.evolucaoInicial = dto.evolucaoInicial;
+    }
+    if (dto.evolucaoFinal !== undefined) data.evolucaoFinal = dto.evolucaoFinal;
     if (dto.observacao !== undefined) {
       data.observacao = dto.observacao?.trim() || null;
     }
