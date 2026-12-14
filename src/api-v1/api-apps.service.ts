@@ -26,24 +26,6 @@ export class ApiAppsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async listar() {
-    try {
-      return await this.listarCompleto();
-    } catch (error) {
-      this.logger.error(
-        `Lista de aplicações sem webhooks: ${error instanceof Error ? error.message : error}`,
-      );
-      try {
-        return await this.listarSemWebhooks();
-      } catch (fallback) {
-        this.logger.error(
-          `Lista de aplicações indisponível: ${fallback instanceof Error ? fallback.message : fallback}`,
-        );
-        return [];
-      }
-    }
-  }
-
-  private async listarSemWebhooks() {
     const apps = await this.prisma.apiAplicacao.findMany({
       orderBy: { createdAt: 'desc' },
       select: {
@@ -53,51 +35,105 @@ export class ApiAppsService {
         status: true,
         clientId: true,
         createdAt: true,
-        autorizacoes: {
-          select: {
-            id: true,
-            tenantId: true,
-            scopes: true,
-            status: true,
-            tenant: { select: { name: true, slug: true } },
-          },
-        },
       },
     });
-    return apps.map((app) => ({ ...app, webhooks: [] }));
+    const ids = apps.map((app) => app.id);
+    const [autorizacoes, webhooks] = await Promise.all([
+      this.autorizacoesDas(ids),
+      this.webhooksDas(ids),
+    ]);
+    return apps.map((app) => ({
+      ...app,
+      autorizacoes: autorizacoes.get(app.id) ?? [],
+      webhooks: webhooks.get(app.id) ?? [],
+    }));
   }
 
-  private listarCompleto() {
-    return this.prisma.apiAplicacao.findMany({
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        nome: true,
-        descricao: true,
-        status: true,
-        clientId: true,
-        createdAt: true,
-        autorizacoes: {
-          select: {
-            id: true,
-            tenantId: true,
-            scopes: true,
-            status: true,
-            tenant: { select: { name: true, slug: true } },
-          },
+  private async autorizacoesDas(ids: string[]) {
+    const mapa = new Map<
+      string,
+      Array<{
+        id: string;
+        tenantId: string;
+        scopes: string[];
+        status: ApiAutorizacaoStatus;
+        tenant: { name: string; slug: string };
+      }>
+    >();
+    if (ids.length === 0) return mapa;
+    try {
+      const linhas = await this.prisma.apiAutorizacao.findMany({
+        where: { aplicacaoId: { in: ids } },
+        select: {
+          id: true,
+          aplicacaoId: true,
+          tenantId: true,
+          scopes: true,
+          status: true,
+          tenant: { select: { name: true, slug: true } },
         },
-        webhooks: {
-          orderBy: { createdAt: 'desc' },
-          select: {
-            id: true,
-            url: true,
-            eventos: true,
-            ativo: true,
-            createdAt: true,
-          },
+      });
+      for (const linha of linhas) {
+        const lista = mapa.get(linha.aplicacaoId) ?? [];
+        lista.push({
+          id: linha.id,
+          tenantId: linha.tenantId,
+          scopes: linha.scopes,
+          status: linha.status,
+          tenant: linha.tenant,
+        });
+        mapa.set(linha.aplicacaoId, lista);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Autorizações das aplicações indisponíveis: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+    return mapa;
+  }
+
+  private async webhooksDas(ids: string[]) {
+    const mapa = new Map<
+      string,
+      Array<{
+        id: string;
+        url: string;
+        eventos: string[];
+        ativo: boolean;
+        createdAt: Date;
+      }>
+    >();
+    if (ids.length === 0) return mapa;
+    try {
+      const linhas = await this.prisma.apiWebhookDestino.findMany({
+        where: { aplicacaoId: { in: ids } },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          aplicacaoId: true,
+          url: true,
+          eventos: true,
+          ativo: true,
+          createdAt: true,
         },
-      },
-    });
+      });
+      for (const linha of linhas) {
+        const lista = mapa.get(linha.aplicacaoId) ?? [];
+        lista.push({
+          id: linha.id,
+          url: linha.url,
+          eventos: linha.eventos,
+          ativo: linha.ativo,
+          createdAt: linha.createdAt,
+        });
+        mapa.set(linha.aplicacaoId, lista);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Webhooks das aplicações indisponíveis: ${error instanceof Error ? error.message : error}`,
+      );
+    }
+    return mapa;
   }
 
   async tenantAtivo(aplicacaoId: string) {
