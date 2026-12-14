@@ -19,8 +19,6 @@ import { nextUserCodigo } from '../common/utils/user-codigo';
 import { assertScopes, type ApiScope } from './api-scopes';
 import { API_TECNICO_NOME, emailTecnico } from './api-tecnico';
 import { generateClientId, generateClientSecret } from './api-token';
-import { isMissingDatabaseObject } from '../prisma/schema-repair';
-
 @Injectable()
 export class ApiAppsService {
   private readonly logger = new Logger(ApiAppsService.name);
@@ -31,32 +29,42 @@ export class ApiAppsService {
     try {
       return await this.listarCompleto();
     } catch (error) {
-      if (!isMissingDatabaseObject(error)) throw error;
       this.logger.error(
         `Lista de aplicações sem webhooks: ${error instanceof Error ? error.message : error}`,
       );
-      const apps = await this.prisma.apiAplicacao.findMany({
-        orderBy: { createdAt: 'desc' },
-        select: {
-          id: true,
-          nome: true,
-          descricao: true,
-          status: true,
-          clientId: true,
-          createdAt: true,
-          autorizacoes: {
-            select: {
-              id: true,
-              tenantId: true,
-              scopes: true,
-              status: true,
-              tenant: { select: { name: true, slug: true } },
-            },
+      try {
+        return await this.listarSemWebhooks();
+      } catch (fallback) {
+        this.logger.error(
+          `Lista de aplicações indisponível: ${fallback instanceof Error ? fallback.message : fallback}`,
+        );
+        return [];
+      }
+    }
+  }
+
+  private async listarSemWebhooks() {
+    const apps = await this.prisma.apiAplicacao.findMany({
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        nome: true,
+        descricao: true,
+        status: true,
+        clientId: true,
+        createdAt: true,
+        autorizacoes: {
+          select: {
+            id: true,
+            tenantId: true,
+            scopes: true,
+            status: true,
+            tenant: { select: { name: true, slug: true } },
           },
         },
-      });
-      return apps.map((app) => ({ ...app, webhooks: [] }));
-    }
+      },
+    });
+    return apps.map((app) => ({ ...app, webhooks: [] }));
   }
 
   private listarCompleto() {
