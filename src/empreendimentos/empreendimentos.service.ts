@@ -13,6 +13,9 @@ import { normalizeCor } from "../common/utils/cor";
 import { prismaTableOrderBy } from "../common/utils/table-sort";
 import { AuthenticatedUser } from "../common/types/authenticated-user";
 import { requireTenantId } from "../common/utils/tenant";
+import { parseUserCodigo } from "../common/utils/user-codigo";
+import { parseConstrutoraCodigo } from "../common/utils/construtora-codigo";
+import { ImportarImoveisDto } from "./dto/importar-imoveis.dto";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   BadRequestException,
@@ -61,6 +64,7 @@ const empreendimentoSelect = {
   nome: true,
   cor: true,
   construtoraId: true,
+  corretorId: true,
   localidadeId: true,
   cidade: true,
   endereco: true,
@@ -87,7 +91,8 @@ const empreendimentoSelect = {
   oruloSyncedAt: true,
   createdAt: true,
   updatedAt: true,
-  construtora: { select: { id: true, nome: true, cor: true } },
+  construtora: { select: { id: true, nome: true, cor: true, codigo: true } },
+  corretor: { select: { id: true, name: true, codigo: true } },
   localidade: { select: { id: true, nome: true } },
   imovel: { select: { id: true } },
 } as const;
@@ -846,6 +851,77 @@ export class EmpreendimentosService {
         "Apenas administradores, analistas e treinees podem remover empreendimentos.",
       );
     }
+  }
+
+  async importar(dto: ImportarImoveisDto, requester: AuthenticatedUser) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const [construtoras, corretores] = await Promise.all([
+      this.prisma.construtora.findMany({
+        where: { tenantId },
+        select: { id: true, codigo: true },
+      }),
+      this.prisma.user.findMany({
+        where: { tenantId },
+        select: { id: true, codigo: true },
+      }),
+    ]);
+    const construtoraPorCodigo = new Map(
+      construtoras
+        .filter((item) => parseConstrutoraCodigo(item.codigo))
+        .map((item) => [item.codigo.toUpperCase(), item.id]),
+    );
+    const corretorPorCodigo = new Map(
+      corretores
+        .filter((item) => parseUserCodigo(item.codigo))
+        .map((item) => [item.codigo.toUpperCase(), item.id]),
+    );
+
+    const criados: string[] = [];
+    const erros: Array<{ linha: number; mensagem: string }> = [];
+    for (const [index, linha] of dto.itens.entries()) {
+      const numero = index + 2;
+      const nome = linha.nome.trim();
+      const codigoConstrutora = linha.construtora.trim().toUpperCase();
+      const codigoCorretor = linha.corretor.trim().toUpperCase();
+      const construtoraId = construtoraPorCodigo.get(codigoConstrutora);
+      const corretorId = corretorPorCodigo.get(codigoCorretor);
+      if (!nome) {
+        erros.push({ linha: numero, mensagem: "Informe o nome do imóvel." });
+        continue;
+      }
+      if (!parseConstrutoraCodigo(codigoConstrutora) || !construtoraId) {
+        erros.push({
+          linha: numero,
+          mensagem: `Construtora ${codigoConstrutora || "vazia"} não encontrada. Use o identificador CST.`,
+        });
+        continue;
+      }
+      if (!parseUserCodigo(codigoCorretor) || !corretorId) {
+        erros.push({
+          linha: numero,
+          mensagem: `Corretor ${codigoCorretor || "vazio"} não encontrado. Use o identificador USR.`,
+        });
+        continue;
+      }
+      const created = await this.prisma.empreendimento.create({
+        data: {
+          tenantId,
+          nome,
+          construtoraId,
+          corretorId,
+          cidade: linha.cidade?.trim() || null,
+          endereco: linha.endereco?.trim() || null,
+          tipo: linha.tipo?.trim() || null,
+          externalKey: `planilha-${this.slugify(nome) || "imovel"}-${Date.now()}-${index}`,
+          ativo: true,
+          visivelNoSite: true,
+        },
+        select: { id: true },
+      });
+      criados.push(created.id);
+    }
+    return { criados: criados.length, erros };
   }
 
   private assertCanManage(requester: AuthenticatedUser) {

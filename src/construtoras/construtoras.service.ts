@@ -21,6 +21,7 @@ import { QueryConstrutorasDto } from "./dto/query-construtoras.dto";
 import { CreateConstrutoraDto } from "./dto/create-construtora.dto";
 import { UpdateConstrutoraDto } from "./dto/update-construtora.dto";
 import { MediaService } from "../media/media.service";
+import { nextConstrutoraCodigo } from "../common/utils/construtora-codigo";
 import {
   janelaPeriodoBrasil,
   type PeriodoGranularidade,
@@ -29,6 +30,7 @@ import {
 const construtoraSelect = {
   id: true,
   nome: true,
+  codigo: true,
   cor: true,
   contato: true,
   endereco: true,
@@ -292,6 +294,7 @@ export class ConstrutorasService {
       data: {
         tenantId,
         nome: dto.nome.trim(),
+        codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
         cor: normalizeCor(dto.cor),
         contato: dto.contato?.trim() || null,
         endereco: dto.endereco?.trim() || null,

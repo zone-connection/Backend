@@ -23,6 +23,7 @@ import {
   imageUploadInterceptor,
 } from "../media/media.constants";
 import { CreateEmpreendimentoDto } from "./dto/create-empreendimento.dto";
+import { ImportarImoveisDto } from "./dto/importar-imoveis.dto";
 import { UpdateEmpreendimentoDto } from "./dto/update-empreendimento.dto";
 import { QueryEmpreendimentosDto } from "./dto/query-empreendimentos.dto";
 import { EmpreendimentosService } from "./empreendimentos.service";
@@ -69,6 +70,15 @@ export class EmpreendimentosController {
     @CurrentUser() requester: AuthenticatedUser,
   ) {
     return this.empreendimentosService.findOne(id, requester);
+  }
+
+  @Post("importar")
+  @Roles(...IMAGE_ROLES)
+  importar(
+    @Body() dto: ImportarImoveisDto,
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.empreendimentosService.importar(dto, requester);
   }
 
   @Post()

@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { nextConstrutoraCodigo } from '../common/utils/construtora-codigo';
 import { serializeStoredImages, type StoredImage } from '../media/stored-image';
 import {
   catalogoFromTipologias,
@@ -697,7 +698,11 @@ export class OruloSyncService implements OnModuleInit {
     });
     if (existing) return existing.id;
     const created = await this.prisma.construtora.create({
-      data: { tenantId, nome },
+      data: {
+        tenantId,
+        nome,
+        codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
+      },
       select: { id: true },
     });
     return created.id;

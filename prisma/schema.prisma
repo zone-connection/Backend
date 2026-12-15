@@ -541,6 +541,7 @@ model User {
 
   // Propostas em que este usuário é o corretor responsável.
   propostasComoCorretor Proposta[] @relation("PropostaCorretor")
+  empreendimentosComoCorretor Empreendimento[] @relation("EmpreendimentoCorretor")
 
   propostaVinculos         PropostaVinculo[] @relation("PropostaVinculoCorretor")
   propostaVinculosRemovidos PropostaVinculo[] @relation("PropostaVinculoRemovidoPor")
@@ -1378,6 +1379,8 @@ model Construtora {
   tenantId            String
   tenant              Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   nome                String
+  /// Código visível na imobiliária, usado na planilha de imóveis. Ex.: CST01.
+  codigo              String
   /// Cor de destaque em hex (#RRGGBB) para badges na documentação.
   cor                 String?
   contato             String?
@@ -1402,6 +1405,7 @@ model Construtora {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([tenantId, codigo])
   @@index([tenantId])
   @@index([nome])
   @@map("construtoras")
@@ -1436,6 +1440,9 @@ model Empreendimento {
   cor           String?
   construtoraId String?
   construtora   Construtora? @relation(fields: [construtoraId], references: [id], onDelete: SetNull)
+  /// Corretor responsável, vinculado pelo identificador USR da planilha.
+  corretorId    String?
+  corretor      User? @relation("EmpreendimentoCorretor", fields: [corretorId], references: [id], onDelete: SetNull)
 
   localidadeId String?
   localidade   Localidade? @relation(fields: [localidadeId], references: [id], onDelete: SetNull)
@@ -1504,6 +1511,7 @@ model Empreendimento {
   @@unique([tenantId, oruloBuildingId])
   @@index([tenantId])
   @@index([construtoraId])
+  @@index([corretorId])
   @@index([localidadeId])
   @@index([ativo])
   @@index([nome])

@@ -15,6 +15,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { parseUserCodigo } from '../common/utils/user-codigo';
+import { nextConstrutoraCodigo } from '../common/utils/construtora-codigo';
 import { hasModuleVerb } from '../common/utils/user-permissions';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
@@ -543,7 +544,11 @@ export class DocumentacaoService {
       );
       if (!construtora) {
         construtora = await this.prisma.construtora.create({
-          data: { tenantId, nome: linha.construtora.trim() },
+          data: {
+            tenantId,
+            nome: linha.construtora.trim(),
+            codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
+          },
           select: { id: true, nome: true },
         });
         construtoras.push(construtora);
