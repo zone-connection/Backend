@@ -537,13 +537,15 @@ export class LeadsService {
       this.prisma.user.findMany({
         where: {
           tenantId,
-          role: { in: [Role.corretor, Role.treinee] },
+          role: { in: [Role.corretor, Role.treinee, Role.gerente] },
           status: UserStatus.ativo,
         },
         select: {
           id: true,
           name: true,
+          role: true,
           equipe: { select: { id: true, name: true } },
+          equipeGerenciada: { select: { id: true, name: true } },
         },
         orderBy: { name: 'asc' },
       }),
@@ -580,7 +582,8 @@ export class LeadsService {
       corretores: corretores.map((c) => ({
         id: c.id,
         nome: c.name,
-        equipeNome: c.equipe?.name ?? null,
+        equipeNome: c.equipe?.name ?? c.equipeGerenciada?.name ?? null,
+        gerente: c.role === Role.gerente,
         online: onlineIds.has(c.id),
       })),
     };
@@ -847,10 +850,15 @@ export class LeadsService {
         where: {
           tenantId,
           id: { in: corretorIds },
-          role: { in: [Role.corretor, Role.treinee] },
+          role: { in: [Role.corretor, Role.treinee, Role.gerente] },
           status: UserStatus.ativo,
         },
-        select: { id: true, name: true, equipeId: true },
+        select: {
+          id: true,
+          name: true,
+          equipeId: true,
+          equipeGerenciada: { select: { id: true } },
+        },
       });
       if (corretores.length !== new Set(corretorIds).size) {
         throw new BadRequestException(
@@ -915,7 +923,7 @@ export class LeadsService {
           }
           const owner = {
             corretorId: corretor.id,
-            equipeId: corretor.equipeId,
+            equipeId: corretor.equipeId ?? corretor.equipeGerenciada?.id ?? null,
           };
           const limite = {
             tenantId,
@@ -969,7 +977,7 @@ export class LeadsService {
               fromCorretorId: lead.corretorId,
               toCorretorId: corretor.id,
               fromEquipeId: lead.equipeId,
-              toEquipeId: corretor.equipeId,
+              toEquipeId: owner.equipeId,
             })),
           );
           resultado.push({
@@ -996,10 +1004,15 @@ export class LeadsService {
     const corretores = await this.prisma.user.findMany({
       where: {
         tenantId,
-        role: { in: [Role.corretor, Role.treinee] },
+        role: { in: [Role.corretor, Role.treinee, Role.gerente] },
         status: UserStatus.ativo,
       },
-      select: { id: true, name: true, equipeId: true },
+      select: {
+        id: true,
+        name: true,
+        equipeId: true,
+        equipeGerenciada: { select: { id: true } },
+      },
       orderBy: { name: 'asc' },
     });
 
@@ -1039,7 +1052,7 @@ export class LeadsService {
       assignments.push({
         leadId: lead.id,
         corretorId: corretor.id,
-        equipeId: corretor.equipeId,
+        equipeId: corretor.equipeId ?? corretor.equipeGerenciada?.id ?? null,
         retrabalho: isOrigemRetrabalho(lead.origemAtrasoLiberacao),
       });
       counts.set(corretor.id, (counts.get(corretor.id) ?? 0) + 1);
