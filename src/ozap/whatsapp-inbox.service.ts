@@ -30,6 +30,12 @@ import {
 
 const IA_PAUSED_UNTIL = '2099-12-31T23:59:59.000Z';
 
+type OzapConnection = {
+  instanceId: number;
+  openaiApiKey: string | null;
+  ozapApiKey: string;
+};
+
 const TAG_COLORS = new Set([
   'bg-slate-500 text-white',
   'bg-blue-500 text-white',
@@ -69,7 +75,8 @@ export class WhatsappInboxService {
     limit = 50,
     filters?: { corretorId?: string; equipeId?: string; tagId?: string },
   ) {
-    const { instanceId, ozapApiKey } = await this.requireInstance(requester);
+    const connections = await this.requireConnections(requester);
+    const instanceId = connections[0].instanceId;
     const leadFilters = this.parseLeadFilters(filters);
     const tagId = this.parseFilterId(filters?.tagId);
     const taggedChatIds =
@@ -90,8 +97,7 @@ export class WhatsappInboxService {
       requester,
       await this.listScopedChats(
         requester,
-        instanceId,
-        ozapApiKey,
+        connections,
         page,
         limit,
         leadFilters,
@@ -101,7 +107,10 @@ export class WhatsappInboxService {
   }
 
   async listMessages(chatId: string, requester: AuthenticatedUser) {
-    const { instanceId, ozapApiKey } = await this.requireInstance(requester);
+    const { instanceId, ozapApiKey } = await this.connectionForChat(
+      requester,
+      chatId,
+    );
     await this.assertCanViewChat(requester, instanceId, chatId);
     try {
       const messages = await this.ozapApi.listMessages({
@@ -199,7 +208,10 @@ export class WhatsappInboxService {
     requester: AuthenticatedUser,
   ) {
     this.assertCanSend(requester);
-    const { instanceId, ozapApiKey } = await this.requireInstance(requester);
+    const { instanceId, ozapApiKey } = await this.connectionForChat(
+      requester,
+      chatId,
+    );
     await this.assertCanViewChat(requester, instanceId, chatId);
     const text = content.trim();
     if (!text) {
@@ -233,7 +245,10 @@ export class WhatsappInboxService {
     if (!kind.ok) {
       throw new BadRequestException(kind.message);
     }
-    const { instanceId, ozapApiKey } = await this.requireInstance(requester);
+    const { instanceId, ozapApiKey } = await this.connectionForChat(
+      requester,
+      chatId,
+    );
     await this.assertCanViewChat(requester, instanceId, chatId);
     const safeName = (file.originalname || 'arquivo')
       .replace(/[^\w.\- ]+/g, '')
@@ -287,7 +302,10 @@ export class WhatsappInboxService {
     requester: AuthenticatedUser,
   ) {
     this.assertCanSend(requester);
-    const { instanceId, ozapApiKey } = await this.requireInstance(requester);
+    const { instanceId, ozapApiKey } = await this.connectionForChat(
+      requester,
+      chatId,
+    );
     await this.assertCanViewChat(requester, instanceId, chatId);
     const text = content.trim();
     if (!text) {
@@ -313,7 +331,10 @@ export class WhatsappInboxService {
     requester: AuthenticatedUser,
   ) {
     this.assertCanSend(requester);
-    const { instanceId, ozapApiKey } = await this.requireInstance(requester);
+    const { instanceId, ozapApiKey } = await this.connectionForChat(
+      requester,
+      chatId,
+    );
     await this.assertCanViewChat(requester, instanceId, chatId);
     try {
       await this.ozapApi.deleteMessage({
@@ -330,7 +351,10 @@ export class WhatsappInboxService {
 
   async assumeChat(chatId: string, requester: AuthenticatedUser) {
     this.assertCanSend(requester);
-    const { instanceId, ozapApiKey } = await this.requireInstance(requester);
+    const { instanceId, ozapApiKey } = await this.connectionForChat(
+      requester,
+      chatId,
+    );
     await this.assertCanViewChat(requester, instanceId, chatId);
     try {
       await this.ozapApi.pauseChat({
@@ -347,7 +371,10 @@ export class WhatsappInboxService {
 
   async resumeChat(chatId: string, requester: AuthenticatedUser) {
     this.assertCanSend(requester);
-    const { instanceId, ozapApiKey } = await this.requireInstance(requester);
+    const { instanceId, ozapApiKey } = await this.connectionForChat(
+      requester,
+      chatId,
+    );
     await this.assertCanViewChat(requester, instanceId, chatId);
     try {
       await this.ozapApi.pauseChat({
@@ -455,8 +482,7 @@ export class WhatsappInboxService {
 
   private async listScopedChats(
     requester: AuthenticatedUser,
-    instanceId: number,
-    ozapApiKey: string,
+    connections: OzapConnection[],
     page: number,
     limit: number,
     filters?: { corretorId?: string | null; equipeId?: string | null } | null,
@@ -465,8 +491,9 @@ export class WhatsappInboxService {
     const safePage = Math.max(1, Math.floor(page) || 1);
     const safeLimit = Math.min(100, Math.max(10, Math.floor(limit) || 50));
     const leadWhere = await this.chatLeadWhere(requester, filters);
+    const instanceIds = connections.map((connection) => connection.instanceId);
     const where: Prisma.LeadOzapLinkWhereInput = {
-      instanceId,
+      instanceId: { in: instanceIds },
       lead: leadWhere,
       ...(taggedChatIds
         ? { chatId: { in: this.expandChatIds(taggedChatIds) } }
@@ -480,13 +507,22 @@ export class WhatsappInboxService {
         skip: (safePage - 1) * safeLimit,
         take: safeLimit,
         select: {
+          instanceId: true,
           chatId: true,
           lastMessageAt: true,
           lead: { select: { id: true, nome: true, telefone: true } },
         },
       }),
     ]);
-    const ozapByChat = await this.indexOzapChats(instanceId, ozapApiKey);
+    const ozapByInstance = new Map<number, Map<string, OzapInboxChat>>();
+    await Promise.all(
+      connections.map(async (connection) => {
+        ozapByInstance.set(
+          connection.instanceId,
+          await this.indexOzapChats(connection.instanceId, connection.ozapApiKey),
+        );
+      }),
+    );
     const foreignPhones = await phonesOwnedByOtherTenants(
       this.prisma,
       requireTenantId(requester),
@@ -494,7 +530,7 @@ export class WhatsappInboxService {
     );
     return {
       available: true as const,
-      instanceId,
+      instanceId: instanceIds[0],
       page: safePage,
       limit: safeLimit,
       total,
@@ -503,7 +539,7 @@ export class WhatsappInboxService {
       chats: rows
         .map((row) => {
           const ozap = this.ozapChatFor(
-            ozapByChat,
+            ozapByInstance.get(row.instanceId) ?? new Map(),
             row.chatId,
             row.lead.telefone,
           );
@@ -594,23 +630,51 @@ export class WhatsappInboxService {
   }
 
   private async requireInstance(requester: AuthenticatedUser) {
+    const [connection] = await this.requireConnections(requester);
+    return connection;
+  }
+
+  private async requireConnections(requester: AuthenticatedUser) {
     const tenantId = requireTenantId(requester);
-    const connection = await this.prisma.tenantOzapConnection.findFirst({
+    const rows = await this.prisma.tenantOzapConnection.findMany({
       where: { tenantId, ativo: true },
       select: { instanceId: true, openaiApiKey: true, ozapApiKey: true },
+      orderBy: { createdAt: 'asc' },
     });
-    if (!connection) {
+    const connections = rows.flatMap((row) => {
+      const ozapApiKey = this.ozapApi.keyFromStored(row.ozapApiKey);
+      return ozapApiKey ? [{ ...row, ozapApiKey }] : [];
+    });
+    if (!rows.length) {
       throw new NotFoundException(
         'A imobiliária ainda não tem instância WhatsApp conectada.',
       );
     }
-    const ozapApiKey = this.ozapApi.keyFromStored(connection.ozapApiKey);
-    if (!ozapApiKey) {
+    if (!connections.length) {
       throw new ServiceUnavailableException(
         'Cadastre a chave da API OZap nesta imobiliária.',
       );
     }
-    return { ...connection, ozapApiKey };
+    return connections;
+  }
+
+  /** Instância do vínculo deste chat. Sem vínculo, usa a primeira conexão ativa. */
+  private async connectionForChat(
+    requester: AuthenticatedUser,
+    chatId: string,
+  ) {
+    const connections = await this.requireConnections(requester);
+    const link = await this.prisma.leadOzapLink.findFirst({
+      where: {
+        instanceId: { in: connections.map((connection) => connection.instanceId) },
+        chatId: { in: this.expandChatIds([chatId]) },
+      },
+      select: { instanceId: true },
+    });
+    return (
+      connections.find((connection) => connection.instanceId === link?.instanceId) ??
+      connections[0]
+    );
   }
 
   private unlockOpenaiKey(stored: string | null | undefined): string {
@@ -775,7 +839,7 @@ export class WhatsappInboxService {
     requester: AuthenticatedUser,
     attach: boolean,
   ) {
-    const { instanceId } = await this.requireInstance(requester);
+    const { instanceId } = await this.connectionForChat(requester, chatId);
     await this.assertCanViewChat(requester, instanceId, chatId);
     const tag = await this.prisma.whatsappUserTag.findFirst({
       where: { id: tagId, userId: requester.id },
