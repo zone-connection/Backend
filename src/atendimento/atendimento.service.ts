@@ -8,11 +8,7 @@ import { LeadAtribuicaoAcao, Role } from '@prisma/client';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  checklistCompleto,
-  statusCadencia,
-  type ItemChecklist,
-} from './atendimento.regras';
+import { checklistCompleto, type ItemChecklist } from './atendimento.regras';
 
 function admin(user: AuthenticatedUser) {
   const role = String(user.role);
@@ -29,7 +25,7 @@ export class AtendimentoService {
 
   private exigirAdmin(user: AuthenticatedUser) {
     if (!admin(user)) {
-      throw new ForbiddenException('Só o administrador configura cadência e checklist.');
+      throw new ForbiddenException('Só o administrador configura o checklist.');
     }
   }
 
@@ -37,13 +33,9 @@ export class AtendimentoService {
     const tenantId = this.tenant(user);
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
-      select: { cadenciaAtiva: true, checklistAtivo: true },
+      select: { checklistAtivo: true },
     });
-    const [etapas, modelos, funis] = await Promise.all([
-      this.prisma.cadenciaEtapa.findMany({
-        where: { tenantId },
-        orderBy: { ordem: 'asc' },
-      }),
+    const [modelos, funis] = await Promise.all([
       this.prisma.checklistModelo.findMany({
         where: { tenantId },
         orderBy: { ordem: 'asc' },
@@ -56,9 +48,7 @@ export class AtendimentoService {
       }),
     ]);
     return {
-      cadenciaAtiva: tenant?.cadenciaAtiva ?? false,
       checklistAtivo: tenant?.checklistAtivo ?? false,
-      etapas,
       modelos: modelos.map((modelo) => ({
         id: modelo.id,
         nome: modelo.nome,
@@ -73,101 +63,19 @@ export class AtendimentoService {
 
   async atualizarFlags(
     user: AuthenticatedUser,
-    input: { cadenciaAtiva?: boolean; checklistAtivo?: boolean },
+    input: { checklistAtivo?: boolean },
   ) {
     this.exigirAdmin(user);
     const tenantId = this.tenant(user);
     return this.prisma.tenant.update({
       where: { id: tenantId },
       data: {
-        ...(typeof input.cadenciaAtiva === 'boolean'
-          ? { cadenciaAtiva: input.cadenciaAtiva }
-          : {}),
         ...(typeof input.checklistAtivo === 'boolean'
           ? { checklistAtivo: input.checklistAtivo }
           : {}),
       },
-      select: { cadenciaAtiva: true, checklistAtivo: true },
+      select: { checklistAtivo: true },
     });
-  }
-
-  async criarEtapa(
-    user: AuthenticatedUser,
-    input: { dia: number; acao: string; descricao?: string },
-  ) {
-    this.exigirAdmin(user);
-    const tenantId = this.tenant(user);
-    const acao = input.acao?.trim() ?? '';
-    const dia = Number(input.dia);
-    if (!acao || !Number.isInteger(dia) || dia < 1 || dia > 365) {
-      throw new BadRequestException('Informe o dia e a ação da etapa.');
-    }
-    const ultima = await this.prisma.cadenciaEtapa.aggregate({
-      where: { tenantId },
-      _max: { ordem: true },
-    });
-    return this.prisma.cadenciaEtapa.create({
-      data: {
-        tenantId,
-        ordem: (ultima._max.ordem ?? 0) + 1,
-        dia,
-        acao: acao.slice(0, 80),
-        descricao: (input.descricao ?? '').trim().slice(0, 400),
-      },
-    });
-  }
-
-  async editarEtapa(
-    user: AuthenticatedUser,
-    id: string,
-    input: { dia?: number; acao?: string; descricao?: string },
-  ) {
-    this.exigirAdmin(user);
-    const etapa = await this.etapaDoTenant(user, id);
-    const dia = input.dia == null ? etapa.dia : Number(input.dia);
-    const acao = input.acao == null ? etapa.acao : input.acao.trim();
-    if (!acao || !Number.isInteger(dia) || dia < 1 || dia > 365) {
-      throw new BadRequestException('Informe o dia e a ação da etapa.');
-    }
-    return this.prisma.cadenciaEtapa.update({
-      where: { id },
-      data: {
-        dia,
-        acao: acao.slice(0, 80),
-        ...(input.descricao != null
-          ? { descricao: input.descricao.trim().slice(0, 400) }
-          : {}),
-      },
-    });
-  }
-
-  async excluirEtapa(user: AuthenticatedUser, id: string) {
-    this.exigirAdmin(user);
-    await this.etapaDoTenant(user, id);
-    await this.prisma.cadenciaEtapa.delete({ where: { id } });
-    return { ok: true };
-  }
-
-  async ordenarEtapas(user: AuthenticatedUser, ids: string[]) {
-    this.exigirAdmin(user);
-    const tenantId = this.tenant(user);
-    const atuais = await this.prisma.cadenciaEtapa.findMany({
-      where: { tenantId },
-      select: { id: true },
-    });
-    const conhecidos = new Set(atuais.map((item) => item.id));
-    if (ids.length !== conhecidos.size || ids.some((id) => !conhecidos.has(id))) {
-      throw new BadRequestException('A ordem da cadência está incompleta.');
-    }
-    await this.prisma.$transaction(
-      ids.map((id, index) =>
-        this.prisma.cadenciaEtapa.update({
-          where: { id },
-          data: { ordem: index + 1 },
-        }),
-      ),
-    );
-    return { ok: true };
   }
 
   async criarModelo(user: AuthenticatedUser, input: { nome: string; funilId?: string | null }) {
@@ -371,59 +279,20 @@ export class AtendimentoService {
     const tenantId = this.tenant(user);
     const lead = await this.prisma.lead.findFirst({
       where: { id: leadId, tenantId },
-      select: { id: true, funilId: true, createdAt: true },
+      select: { id: true, funilId: true },
     });
     if (!lead) throw new NotFoundException('Lead não encontrado.');
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
-      select: { cadenciaAtiva: true, checklistAtivo: true },
+      select: { checklistAtivo: true },
     });
-    const agora = new Date();
-    const cadencia = tenant?.cadenciaAtiva
-      ? await this.painelCadencia(tenantId, lead.id, lead.createdAt, agora)
-      : null;
     const checklist = tenant?.checklistAtivo
       ? await this.painelChecklist(tenantId, lead.id, lead.funilId)
       : null;
     return {
-      cadenciaAtiva: Boolean(tenant?.cadenciaAtiva),
       checklistAtivo: Boolean(tenant?.checklistAtivo),
-      cadencia,
       checklist,
     };
-  }
-
-  async concluirCadencia(user: AuthenticatedUser, leadId: string, etapaId: string) {
-    const tenantId = this.tenant(user);
-    await this.exigirCadencia(tenantId);
-    const lead = await this.leadDoTenant(tenantId, leadId);
-    const etapa = await this.etapaDoTenant(user, etapaId);
-    const existente = await this.prisma.cadenciaExecucao.findFirst({
-      where: { tenantId, leadId: lead.id, etapaId },
-    });
-    if (!existente) {
-      await this.prisma.cadenciaExecucao.create({
-        data: {
-          tenantId,
-          leadId: lead.id,
-          etapaId,
-          dia: etapa.dia,
-          acao: etapa.acao,
-          descricao: etapa.descricao,
-          autorId: user.id,
-        },
-      });
-    }
-    return this.painel(user, leadId);
-  }
-
-  async desfazerCadencia(user: AuthenticatedUser, leadId: string, etapaId: string) {
-    const tenantId = this.tenant(user);
-    await this.leadDoTenant(tenantId, leadId);
-    await this.prisma.cadenciaExecucao.deleteMany({
-      where: { tenantId, leadId, etapaId },
-    });
-    return this.painel(user, leadId);
   }
 
   async marcarChecklist(user: AuthenticatedUser, leadId: string, itemId: string, feito: boolean) {
@@ -453,44 +322,6 @@ export class AtendimentoService {
       });
     }
     return this.painel(user, leadId);
-  }
-
-  private async painelCadencia(tenantId: string, leadId: string, inicio: Date, agora: Date) {
-    const [etapas, execucoes] = await Promise.all([
-      this.prisma.cadenciaEtapa.findMany({ where: { tenantId }, orderBy: { ordem: 'asc' } }),
-      this.prisma.cadenciaExecucao.findMany({ where: { tenantId, leadId }, orderBy: { concluidaEm: 'asc' } }),
-    ]);
-    const porEtapa = new Map(execucoes.filter((item) => item.etapaId).map((item) => [item.etapaId as string, item]));
-    return {
-      etapas: etapas.map((etapa) => {
-        const feita = porEtapa.get(etapa.id);
-        return {
-          ...etapa,
-          ...statusCadencia(
-            etapa,
-            inicio,
-            feita
-              ? {
-                  etapaId: feita.etapaId,
-                  dia: feita.dia,
-                  acao: feita.acao,
-                  concluidaEm: feita.concluidaEm.toISOString(),
-                }
-              : undefined,
-            agora,
-          ),
-        };
-      }),
-      historico: execucoes
-        .filter((item) => !item.etapaId || !porEtapa.has(item.etapaId))
-        .map((item) => ({
-          id: item.id,
-          dia: item.dia,
-          acao: item.acao,
-          descricao: item.descricao,
-          concluidaEm: item.concluidaEm.toISOString(),
-        })),
-    };
   }
 
   private async painelChecklist(tenantId: string, leadId: string, funilId: string) {
@@ -526,16 +357,6 @@ export class AtendimentoService {
       .flatMap((modelo) => modelo.itens);
   }
 
-  private async exigirCadencia(tenantId: string) {
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { cadenciaAtiva: true },
-    });
-    if (!tenant?.cadenciaAtiva) {
-      throw new BadRequestException('A cadência está desativada nesta imobiliária.');
-    }
-  }
-
   private async exigirChecklist(tenantId: string) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -550,14 +371,6 @@ export class AtendimentoService {
     const lead = await this.prisma.lead.findFirst({ where: { id: leadId, tenantId } });
     if (!lead) throw new NotFoundException('Lead não encontrado.');
     return lead;
-  }
-
-  private async etapaDoTenant(user: AuthenticatedUser, id: string) {
-    const etapa = await this.prisma.cadenciaEtapa.findFirst({
-      where: { id, tenantId: this.tenant(user) },
-    });
-    if (!etapa) throw new NotFoundException('Etapa da cadência não encontrada.');
-    return etapa;
   }
 
   private async modeloDoTenant(user: AuthenticatedUser, id: string) {

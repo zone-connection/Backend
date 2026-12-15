@@ -202,8 +202,6 @@ model Tenant {
   emailOperacional Boolean @default(true)
   /// Corretores, gerentes e demais subordinados veem datas de previsão.
   exibirPrevisaoSubordinados Boolean @default(true)
-  /// Sequência de ações esperadas no acompanhamento do lead.
-  cadenciaAtiva Boolean @default(false)
   /// Checklist de qualidade do atendimento.
   checklistAtivo Boolean @default(false)
   /// Quantidade de leads atrasados que dispara um e-mail. 0 = desligado.
@@ -291,7 +289,6 @@ model Tenant {
   funcionarios                   Funcionario[]
   contracheques                  Contracheque[]
   leadReatribuicoes              LeadReatribuicao[]
-  cadenciaEtapas                 CadenciaEtapa[]
   checklistModelos               ChecklistModelo[]
   cadastroVendas                 CadastroVenda[]
   presencaTipos                  PresencaTipo[]
@@ -508,7 +505,6 @@ model User {
   leadsPerdidosPor Lead[] @relation("LeadPerdidoPor")
 
   atribuicoesFeitas LeadReatribuicao[] @relation("LeadAtribuicaoActor")
-  cadenciaExecucoes CadenciaExecucao[] @relation("CadenciaExecucaoAutor")
   checklistMarcacoes ChecklistMarcacao[] @relation("ChecklistMarcacaoAutor")
 
   // Relatos de triagem criados por este corretor.
@@ -844,7 +840,6 @@ model Lead {
 
   triagemEvents TriagemEvent[]
   reatribuicoes LeadReatribuicao[]
-  cadenciaExecucoes CadenciaExecucao[]
   checklistMarcacoes ChecklistMarcacao[]
   inscricoesCampanha LeadInscricaoCampanha[]
   prazoAdiamentos LeadPrazoAdiamento[]
@@ -1245,42 +1240,6 @@ model TriagemEvent {
   @@index([autorId])
   @@index([createdAt])
   @@map("triagem_events")
-}
-
-/// Troca de corretor/equipe: o anterior perdeu o lead na reatribuição.
-model CadenciaEtapa {
-  id        String   @id @default(uuid())
-  tenantId  String
-  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  ordem     Int
-  dia       Int
-  acao      String
-  descricao String   @default("")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  execucoes CadenciaExecucao[]
-
-  @@index([tenantId, ordem])
-  @@map("cadencia_etapas")
-}
-
-model CadenciaExecucao {
-  id          String        @id @default(uuid())
-  tenantId    String
-  leadId      String
-  lead        Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  etapaId     String?
-  etapa       CadenciaEtapa? @relation(fields: [etapaId], references: [id], onDelete: SetNull)
-  dia         Int
-  acao        String
-  descricao   String        @default("")
-  concluidaEm DateTime      @default(now())
-  autorId     String
-  autor       User          @relation("CadenciaExecucaoAutor", fields: [autorId], references: [id], onDelete: Cascade)
-
-  @@index([tenantId, leadId])
-  @@index([etapaId])
-  @@map("cadencia_execucoes")
 }
 
 model ChecklistModelo {
