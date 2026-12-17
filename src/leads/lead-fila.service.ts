@@ -21,6 +21,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
 import { LeadNotifyService } from '../lead-notify/lead-notify.service';
+import { whereNotRetrabalho } from '../equipes/lead-retrabalho.where';
 import { dadosAposRedistribuir, isOrigemRetrabalho } from './retrabalho-tag';
 import { registrarAtribuicoes } from './lead-atribuicao-historico';
 
@@ -664,7 +665,10 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         baseFria: false,
         corretorId: null,
         filaDistribuidoAt: null,
-        OR: [{ motivoPerda: null }, { motivoPerda: '' }],
+        AND: [
+          { OR: [{ motivoPerda: null }, { motivoPerda: '' }] },
+          whereNotRetrabalho,
+        ],
       },
       select: {
         id: true,
@@ -904,7 +908,10 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
           perdidoAt: null,
           corretorId: null,
           equipeId: null,
-          OR: [{ motivoPerda: null }, { motivoPerda: '' }],
+          AND: [
+            { OR: [{ motivoPerda: null }, { motivoPerda: '' }] },
+            whereNotRetrabalho,
+          ],
         },
         select: { id: true, origem: true, filaDistribuidoAt: true },
         orderBy: { createdAt: 'asc' },

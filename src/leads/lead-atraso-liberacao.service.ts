@@ -228,6 +228,7 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
         where: {
           tenantId: funil.tenantId,
           tipo: ContatoTipo.lead,
+          baseFria: false,
           perdidoAt: null,
           corretorId: { not: null },
           origemAtrasoLiberacao: null,
@@ -279,6 +280,7 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
         const updated = await tx.lead.updateMany({
           where: {
             id: { in: ids },
+            baseFria: false,
             corretorId: { not: null },
             origemAtrasoLiberacao: null,
             perdidoAt: null,

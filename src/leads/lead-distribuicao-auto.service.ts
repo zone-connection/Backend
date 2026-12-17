@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { PresenceService } from '../presence/presence.service';
 import { LeadNotifyService } from '../lead-notify/lead-notify.service';
+import { whereNotRetrabalho } from '../equipes/lead-retrabalho.where';
 import {
   dadosAposRedistribuir,
   isOrigemRetrabalho,
@@ -144,6 +145,7 @@ export class LeadDistribuicaoAutoService
         motivoPerda: null,
         corretorId: null,
         equipeId: null,
+        ...whereNotRetrabalho,
         ...(slugsPerda.length > 0 ? { stage: { notIn: slugsPerda } } : {}),
       },
       select: {
