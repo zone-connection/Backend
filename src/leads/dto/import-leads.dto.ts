@@ -3,7 +3,6 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
-  IsEmail,
   IsIn,
   IsInt,
   IsOptional,
@@ -39,8 +38,7 @@ export class ImportLeadItemDto {
   telefone!: string;
 
   @IsOptional()
-  @ValidateIf((_, v) => v != null && String(v).trim() !== '')
-  @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  @IsString()
   @MaxLength(255)
   email?: string | null;
 
