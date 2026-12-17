@@ -342,6 +342,9 @@ export class CaptacaoService {
           dto.comodidadesCondominio,
         ),
         observacoes: dto.observacoes?.trim() ?? '',
+        valor: dto.valor,
+        iptu: dto.iptu,
+        valorCondominio: dto.valorCondominio,
       },
       include: imovelInclude,
     });
@@ -402,6 +405,11 @@ export class CaptacaoService {
           : {}),
         ...(dto.observacoes != null
           ? { observacoes: dto.observacoes.trim() }
+          : {}),
+        ...(dto.valor !== undefined ? { valor: dto.valor } : {}),
+        ...(dto.iptu !== undefined ? { iptu: dto.iptu } : {}),
+        ...(dto.valorCondominio !== undefined
+          ? { valorCondominio: dto.valorCondominio }
           : {}),
       },
       include: imovelInclude,
@@ -1193,7 +1201,12 @@ export class CaptacaoService {
       area: toMoneyNumber(item.area as never),
       areaConstruida: toMoneyNumber(item.areaConstruida as never),
       titulo: imovelTitulo(item),
-      valor: toMoneyNumber(ultima?.valorPretendido as never),
+      valor:
+        item.valor != null
+          ? toMoneyNumber(item.valor as never)
+          : toMoneyNumber(ultima?.valorPretendido as never),
+      iptu: toMoneyNumber(item.iptu as never),
+      valorCondominio: toMoneyNumber(item.valorCondominio as never),
       captacao: ultima
         ? {
             id: ultima.id,

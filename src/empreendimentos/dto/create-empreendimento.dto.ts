@@ -128,6 +128,18 @@ export class CreateEmpreendimentoDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  iptu?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  valorCondominio?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
   rendaAPartirDe?: number;
 
   @IsOptional()

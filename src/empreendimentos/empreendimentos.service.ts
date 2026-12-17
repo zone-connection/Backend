@@ -80,6 +80,8 @@ const empreendimentoSelect = {
   banheiros: true,
   vagas: true,
   valorReferencia: true,
+  iptu: true,
+  valorCondominio: true,
   rendaAPartirDe: true,
   areaM2: true,
   externalUrl: true,
@@ -490,6 +492,8 @@ export class EmpreendimentosService {
         banheiros: dto.banheiros ?? catalogo.banheiros,
         vagas: dto.vagas ?? catalogo.vagas,
         valorReferencia: dto.valorReferencia ?? catalogo.valorReferencia,
+        iptu: dto.iptu ?? null,
+        valorCondominio: dto.valorCondominio ?? null,
         rendaAPartirDe: dto.rendaAPartirDe ?? null,
         areaM2: dto.areaM2 ?? catalogo.areaM2,
         externalUrl: dto.externalUrl?.trim() || null,
@@ -592,6 +596,10 @@ export class EmpreendimentosService {
           : aplicarCatalogo
             ? { valorReferencia: catalogo.valorReferencia }
             : {}),
+        ...(dto.iptu !== undefined ? { iptu: dto.iptu } : {}),
+        ...(dto.valorCondominio !== undefined
+          ? { valorCondominio: dto.valorCondominio }
+          : {}),
         ...(dto.rendaAPartirDe !== undefined
           ? { rendaAPartirDe: dto.rendaAPartirDe }
           : {}),

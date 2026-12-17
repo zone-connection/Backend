@@ -1425,6 +1425,10 @@ model Empreendimento {
   vagas       Int?
   /// Preço de referência do produto (opcional) — usado no matching.
   valorReferencia Int?
+  /// IPTU mensal ou anual informado no cadastro, em reais.
+  iptu Int?
+  /// Taxa de condomínio, em reais.
+  valorCondominio Int?
   /// Renda mínima sugerida para o cliente (opcional).
   rendaAPartirDe Int?
   areaM2      Float?
@@ -2871,6 +2875,12 @@ model Imovel {
   aptsPorAndar    Int?
   andares         Int?
   torres          Int?
+  /// Valor de venda do imóvel, em reais.
+  valor           Int?
+  /// IPTU informado no cadastro, em reais.
+  iptu            Int?
+  /// Taxa de condomínio, em reais.
+  valorCondominio Int?
   fotoUrl         String?
   fotoPublicId    String?
   fotos           ImovelFoto[]

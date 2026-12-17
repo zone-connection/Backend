@@ -119,6 +119,18 @@ export class UpdateEmpreendimentoDto {
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  iptu?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  valorCondominio?: number | null;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
   rendaAPartirDe?: number | null;
 
   @IsOptional()
