@@ -380,7 +380,7 @@ export class MediaService {
 
   folder(
     tenantId: string,
-    kind: 'empreendimentos' | 'construtoras' | 'avatars' | 'imoveis' | 'tenants',
+    kind: 'empreendimentos' | 'construtoras' | 'avatars' | 'imoveis' | 'tenants' | 'categorias-site',
     id: string,
   ) {
     return `crm/${tenantId}/${kind}/${id}`;

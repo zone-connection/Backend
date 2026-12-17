@@ -225,6 +225,7 @@ model Tenant {
   interessesEmpreendimento LeadEmpreendimentoInteresse[]
   construtoras      Construtora[]
   empreendimentos   Empreendimento[]
+  categoriasSite    CategoriaSite[]
   localidades       Localidade[]
   catalogItems      CatalogItem[]
   funis             Funil[]
@@ -1409,6 +1410,8 @@ model Empreendimento {
   cidade      String?
   endereco    String?
   tipo        String?
+  categoriaSiteId String?
+  categoriaSite   CategoriaSite? @relation(fields: [categoriaSiteId], references: [id], onDelete: SetNull)
   finalidade  ImovelFinalidade @default(lancamento)
   status      String?
   previsaoEntrega DateTime? @db.Date
@@ -1473,9 +1476,33 @@ model Empreendimento {
   @@index([corretorId])
   @@index([localidadeId])
   @@index([ativo])
+  @@index([categoriaSiteId])
   @@index([nome])
   @@index([oruloBuildingId])
   @@map("empreendimentos")
+}
+
+/// Card de categoria na landing ligada ao tenant.
+model CategoriaSite {
+  id          String   @id @default(uuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  nome        String
+  slug        String
+  descricao   String   @default("")
+  /// Chave de ícone da landing: home, trending, gavel, building, key, map, bed, sun.
+  icone       String   @default("home")
+  capaUrl     String?
+  capaPublicId String?
+  sortOrder   Int      @default(0)
+  ativo       Boolean  @default(true)
+  empreendimentos Empreendimento[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, ativo, sortOrder])
+  @@map("categorias_site")
 }
 
 /// Ficha de documentação operacional. Não depende de um card no funil.

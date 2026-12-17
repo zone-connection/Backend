@@ -69,6 +69,8 @@ const empreendimentoSelect = {
   cidade: true,
   endereco: true,
   tipo: true,
+  categoriaSiteId: true,
+  categoriaSite: { select: { id: true, nome: true, slug: true, icone: true } },
   status: true,
   previsaoEntrega: true,
   tags: true,
@@ -203,6 +205,7 @@ export class EmpreendimentosService {
     return {
       tenantSlug: tenant.slug,
       imobiliaria: tenant.name,
+      categorias: await this.listCategoriasPublicas(tenant.id),
       empreendimentos: empreendimentos
         .filter((row) => !row.externalKey.startsWith("captacao-imovel-"))
         .map((row) => this.presentPublicCard(row)),
@@ -264,6 +267,7 @@ export class EmpreendimentosService {
           status: true,
           tipo: true,
           cidade: true,
+          categoriaSite: { select: { slug: true, nome: true } },
         },
       },
       vendaUsado: {
@@ -327,6 +331,8 @@ export class EmpreendimentosService {
       valor: item.valorReferencia,
       areaM2: item.areaM2,
       badge: item.status?.trim() || "Empreendimento",
+      categoriaSlug: item.categoriaSite?.slug ?? null,
+      categoriaNome: item.categoriaSite?.nome ?? null,
       imagens: stored.slice(0, EMPREENDIMENTO_MAX_IMAGES).map((image) => image.largeUrl || image.url),
       localidade: item.localidade?.nome ?? null,
       construtora: item.construtora?.nome ?? null,
@@ -370,6 +376,8 @@ export class EmpreendimentosService {
       tipo: item.tipo,
       status: item.status,
       badge: item.status?.trim() || "Empreendimento",
+      categoriaSlug: item.categoriaSite?.slug ?? null,
+      categoriaNome: item.categoriaSite?.nome ?? null,
       quartos: item.quartos,
       banheiros: item.banheiros,
       suites: vitrine?.suites ?? null,
@@ -412,6 +420,8 @@ export class EmpreendimentosService {
       tipo: CAPTACAO_IMOVEL_TIPO_LABEL[item.tipo] ?? item.tipo,
       status: item.vendaUsado?.status ?? item.empreendimento?.status ?? null,
       badge: item.vendaUsado ? "Usado" : "Imóvel",
+      categoriaSlug: item.empreendimento?.categoriaSite?.slug ?? null,
+      categoriaNome: item.empreendimento?.categoriaSite?.nome ?? null,
       quartos: item.quartos,
       banheiros: item.banheiros,
       suites: item.suites,
@@ -467,6 +477,10 @@ export class EmpreendimentosService {
         cidade: dto.cidade?.trim() || localidade?.nome || null,
         endereco: dto.endereco?.trim() || null,
         tipo: dto.tipo?.trim() || null,
+        categoriaSiteId: await this.resolveCategoriaSiteId(
+          tenantId,
+          dto.categoriaSiteId,
+        ),
         status: dto.status?.trim() || null,
         previsaoEntrega: this.toDate(dto.previsaoEntrega),
         tags: this.normalizeTags(dto.tags),
@@ -540,6 +554,14 @@ export class EmpreendimentosService {
           ? { endereco: dto.endereco?.trim() || null }
           : {}),
         ...(dto.tipo !== undefined ? { tipo: dto.tipo?.trim() || null } : {}),
+        ...(dto.categoriaSiteId !== undefined
+          ? {
+              categoriaSiteId: await this.resolveCategoriaSiteId(
+                row.tenantId,
+                dto.categoriaSiteId,
+              ),
+            }
+          : {}),
         ...(dto.status !== undefined
           ? { status: dto.status?.trim() || null }
           : {}),
@@ -949,6 +971,151 @@ export class EmpreendimentosService {
         "Apenas administradores, gerentes, analistas e treinees podem cadastrar empreendimentos.",
       );
     }
+  }
+
+  private async resolveCategoriaSiteId(
+    tenantId: string,
+    categoriaSiteId: string | null | undefined,
+  ) {
+    if (!categoriaSiteId) return null;
+    const categoria = await this.prisma.categoriaSite.findFirst({
+      where: { id: categoriaSiteId, tenantId, ativo: true },
+      select: { id: true },
+    });
+    if (!categoria) throw new NotFoundException("Categoria não encontrada.");
+    return categoria.id;
+  }
+
+  async listCategorias(requester: AuthenticatedUser) {
+    const tenantId = requireTenantId(requester);
+    return this.prisma.categoriaSite.findMany({
+      where: { tenantId },
+      orderBy: [{ sortOrder: "asc" }, { nome: "asc" }],
+    });
+  }
+
+  private async listCategoriasPublicas(tenantId: string) {
+    const rows = await this.prisma.categoriaSite.findMany({
+      where: { tenantId, ativo: true },
+      orderBy: [{ sortOrder: "asc" }, { nome: "asc" }],
+      select: {
+        id: true,
+        nome: true,
+        slug: true,
+        descricao: true,
+        icone: true,
+        capaUrl: true,
+      },
+    });
+    return rows;
+  }
+
+  async createCategoria(
+    body: { nome: string; descricao?: string; icone?: string },
+    requester: AuthenticatedUser,
+  ) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const nome = body.nome.trim();
+    if (nome.length < 2) throw new BadRequestException("Informe o nome da categoria.");
+    const slug = await this.uniqueCategoriaSlug(tenantId, this.slugify(nome) || "categoria");
+    const count = await this.prisma.categoriaSite.count({ where: { tenantId } });
+    return this.prisma.categoriaSite.create({
+      data: {
+        tenantId,
+        nome,
+        slug,
+        descricao: body.descricao?.trim() ?? "",
+        icone: this.normalizeIcone(body.icone),
+        sortOrder: count,
+      },
+    });
+  }
+
+  async updateCategoria(
+    id: string,
+    body: { nome?: string; descricao?: string; icone?: string; ativo?: boolean },
+    requester: AuthenticatedUser,
+  ) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const current = await this.prisma.categoriaSite.findFirst({
+      where: { id, tenantId },
+    });
+    if (!current) throw new NotFoundException("Categoria não encontrada.");
+    const nome = body.nome?.trim();
+    return this.prisma.categoriaSite.update({
+      where: { id },
+      data: {
+        ...(nome ? { nome, slug: await this.uniqueCategoriaSlug(tenantId, this.slugify(nome) || current.slug, id) } : {}),
+        ...(body.descricao !== undefined ? { descricao: body.descricao.trim() } : {}),
+        ...(body.icone !== undefined ? { icone: this.normalizeIcone(body.icone) } : {}),
+        ...(body.ativo !== undefined ? { ativo: body.ativo } : {}),
+      },
+    });
+  }
+
+  async removeCategoria(id: string, requester: AuthenticatedUser) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const current = await this.prisma.categoriaSite.findFirst({
+      where: { id, tenantId },
+      select: { id: true, capaPublicId: true },
+    });
+    if (!current) throw new NotFoundException("Categoria não encontrada.");
+    if (current.capaPublicId) {
+      await this.media.destroy(current.capaPublicId).catch(() => undefined);
+    }
+    await this.prisma.categoriaSite.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  async uploadCapaCategoria(
+    id: string,
+    rawFile: Express.Multer.File | undefined,
+    requester: AuthenticatedUser,
+  ) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const current = await this.prisma.categoriaSite.findFirst({
+      where: { id, tenantId },
+    });
+    if (!current) throw new NotFoundException("Categoria não encontrada.");
+    const file = this.media.requireFile(rawFile);
+    const uploaded = await this.media.uploadImage({
+      buffer: file.buffer,
+      mimetype: file.mimetype,
+      folder: this.media.folder(tenantId, "categorias-site", id),
+      maxWidth: 1600,
+      maxHeight: 1000,
+    });
+    if (current.capaPublicId) {
+      await this.media.destroy(current.capaPublicId).catch(() => undefined);
+    }
+    return this.prisma.categoriaSite.update({
+      where: { id },
+      data: { capaUrl: uploaded.url, capaPublicId: uploaded.publicId },
+    });
+  }
+
+  private normalizeIcone(value: string | undefined) {
+    const icones = ["home", "trending", "gavel", "building", "key", "map", "bed", "sun"];
+    return value && icones.includes(value) ? value : "home";
+  }
+
+  private async uniqueCategoriaSlug(tenantId: string, base: string, ignoreId?: string) {
+    let slug = base || "categoria";
+    let n = 2;
+    while (
+      await this.prisma.categoriaSite.findFirst({
+        where: { tenantId, slug, ...(ignoreId ? { NOT: { id: ignoreId } } : {}) },
+        select: { id: true },
+      })
+    ) {
+      slug = `${base}-${n}`;
+      n += 1;
+    }
+    return slug;
   }
 
   private slugify(value: string): string {

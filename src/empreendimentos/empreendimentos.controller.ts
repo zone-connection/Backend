@@ -54,6 +54,51 @@ export class EmpreendimentosController {
     return this.empreendimentosService.list(query, requester);
   }
 
+  @Get("categorias-site")
+  @Roles(Role.admin, Role.gerente, Role.corretor, Role.analista, Role.treinee)
+  listCategorias(@CurrentUser() requester: AuthenticatedUser) {
+    return this.empreendimentosService.listCategorias(requester);
+  }
+
+  @Post("categorias-site")
+  @Roles(...IMAGE_ROLES)
+  createCategoria(
+    @Body() body: { nome: string; descricao?: string; icone?: string },
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.empreendimentosService.createCategoria(body, requester);
+  }
+
+  @Patch("categorias-site/:id")
+  @Roles(...IMAGE_ROLES)
+  updateCategoria(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Body() body: { nome?: string; descricao?: string; icone?: string; ativo?: boolean },
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.empreendimentosService.updateCategoria(id, body, requester);
+  }
+
+  @Delete("categorias-site/:id")
+  @Roles(...IMAGE_ROLES)
+  removeCategoria(
+    @Param("id", ParseUUIDPipe) id: string,
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.empreendimentosService.removeCategoria(id, requester);
+  }
+
+  @Post("categorias-site/:id/capa")
+  @Roles(...IMAGE_ROLES)
+  @UseInterceptors(imageUploadInterceptor())
+  uploadCapaCategoria(
+    @Param("id", ParseUUIDPipe) id: string,
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.empreendimentosService.uploadCapaCategoria(id, file, requester);
+  }
+
   @Get(":id/matches")
   @Roles(Role.admin, Role.gerente, Role.corretor, Role.analista, Role.treinee)
   listMatches(

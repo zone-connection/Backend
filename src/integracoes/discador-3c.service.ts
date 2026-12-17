@@ -103,6 +103,15 @@ export class Discador3cService {
     }
   }
 
+  async status(requester: AuthenticatedUser) {
+    const tenantId = this.tenantDoUsuario(requester);
+    const conexao = await this.prisma.tenantDiscadorConexao.findUnique({
+      where: { tenantId },
+      select: { ativo: true },
+    });
+    return { ativo: conexao?.ativo === true };
+  }
+
   async listarDoLead(requester: AuthenticatedUser, leadId: string) {
     const tenantId = this.tenantDoUsuario(requester);
     const lead = await this.prisma.lead.findFirst({

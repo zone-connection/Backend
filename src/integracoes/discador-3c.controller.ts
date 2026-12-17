@@ -27,6 +27,11 @@ class SalvarDiscadorDto {
 export class Discador3cController {
   constructor(private readonly discador: Discador3cService) {}
 
+  @Get('discador-3c/conexao')
+  status(@CurrentUser() user: AuthenticatedUser) {
+    return this.discador.status(user);
+  }
+
   @Post('discador-3c/conexao')
   salvar(
     @CurrentUser() user: AuthenticatedUser,

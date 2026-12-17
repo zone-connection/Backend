@@ -64,6 +64,12 @@ export class UpdateEmpreendimentoDto {
 
   @IsOptional()
   @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsUUID('4')
+  categoriaSiteId?: string | null;
+
+  @IsOptional()
+  @Transform(emptyToNull)
   @IsString()
   @MaxLength(80)
   status?: string | null;
