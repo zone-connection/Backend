@@ -833,6 +833,8 @@ export class ArquivosService {
       email: string;
       ids?: string[];
       all?: boolean;
+      subject?: string;
+      text?: string;
     },
   ) {
     if (!this.canBulk(user)) {
@@ -859,6 +861,10 @@ export class ArquivosService {
       total += content.length;
       files.push({ filename: sanitizeFilename(row.nomeExibicao), content });
     }
+    const subject = dto.subject?.trim() || `Documentos — ${label}`;
+    const text =
+      dto.text?.trim() ||
+      `Seguem os documentos de ${label} enviados pelo Zone Connection.`;
     let method: 'anexos' | 'zip' | 'link' = 'anexos';
     const publicBase =
       this.config.get<string>('CRM_PUBLIC_URL')?.trim() ||
@@ -868,8 +874,8 @@ export class ArquivosService {
       if (total <= ANEXO_EMAIL_MAX_BYTES && files.length <= 8) {
         await this.mailer.sendText({
           to: dto.email,
-          subject: `Documentos — ${label}`,
-          text: `Seguem os documentos de ${label} enviados pelo Zone Connection.`,
+          subject,
+          text,
           attachments: files.map((f) => ({
             filename: f.filename,
             content: f.content,
@@ -881,8 +887,8 @@ export class ArquivosService {
         const zipBuf = await this.buildZipBuffer(files);
         await this.mailer.sendText({
           to: dto.email,
-          subject: `Documentos — ${label}`,
-          text: `Segue um arquivo ZIP com os documentos de ${label}.`,
+          subject,
+          text: `${text}\n\nOs documentos seguem no arquivo ZIP em anexo.`,
           attachments: [
             {
               filename: `Documentos_${label.replace(/\s+/g, '_')}.zip`,
@@ -913,8 +919,8 @@ export class ArquivosService {
         const url = `${publicBase.replace(/\/$/, '')}/api/arquivos/share/${raw}`;
         await this.mailer.sendText({
           to: dto.email,
-          subject: `Documentos — ${label}`,
-          text: `Acesse os documentos de ${label} neste link (válido por ${hours}h):\n${url}`,
+          subject,
+          text: `${text}\n\nOs documentos estão neste link, válido por ${hours}h:\n${url}`,
         });
         await this.log({
           tenantId,

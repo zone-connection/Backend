@@ -4,7 +4,9 @@ import {
   IsEmail,
   IsEnum,
   IsOptional,
+  IsString,
   IsUUID,
+  MaxLength,
 } from 'class-validator';
 import { ArquivoVinculoTipo } from '@prisma/client';
 
@@ -28,4 +30,14 @@ export class ShareArquivosDto extends ZipArquivosDto {
   @IsOptional()
   @IsBoolean()
   all?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(180)
+  subject?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(8000)
+  text?: string;
 }
