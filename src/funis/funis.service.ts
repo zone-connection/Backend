@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  AtrasoLiberacaoDestino,
   CatalogType,
   FunilEtapaPapel,
   FunilTipo,
@@ -128,6 +129,14 @@ export class FunisService {
     requester: AuthenticatedUser,
     tipo: FunilTipo = FunilTipo.comercial,
   ) {
+    if (
+      tipo === FunilTipo.venda_usados ||
+      tipo === FunilTipo.pos_venda
+    ) {
+      throw new BadRequestException(
+        'Venda de usados e pós-venda não estão mais disponíveis.',
+      );
+    }
     const tenantId = requireTenantId(requester);
     return this.ensureTenantHasFunil(tenantId, tipo);
   }
@@ -181,7 +190,7 @@ export class FunisService {
       });
       if (tenant?.plano !== TenantPlano.solo || requester.role !== Role.corretor) {
         throw new ForbiddenException(
-          'Somente o administrador pode ativar ou desativar o Caça-lead.',
+          'Somente o administrador pode ativar ou desativar o Retrabalho.',
         );
       }
     }
@@ -201,11 +210,16 @@ export class FunisService {
         );
       }
     }
+    if (dto.atrasoLiberacaoDestino === AtrasoLiberacaoDestino.caca_lead) {
+      throw new BadRequestException(
+        'A automação de Caça-lead não está mais disponível.',
+      );
+    }
+    if (atrasoFieldsTouched) {
+      data.atrasoLiberacaoDestino = AtrasoLiberacaoDestino.retrabalho;
+    }
     if (dto.atrasoLiberacaoAtiva !== undefined) {
       data.atrasoLiberacaoAtiva = dto.atrasoLiberacaoAtiva;
-    }
-    if (dto.atrasoLiberacaoDestino !== undefined) {
-      data.atrasoLiberacaoDestino = dto.atrasoLiberacaoDestino;
     }
     if (dto.atrasoLiberacaoValor !== undefined) {
       data.atrasoLiberacaoValor = dto.atrasoLiberacaoValor;
@@ -845,12 +859,7 @@ export class FunisService {
 
   async ensureTenantOperationFunnels(tenantId: string) {
     await this.reclaimLegacyCommercialFunnels(tenantId);
-    const tipos: FunilTipo[] = [
-      FunilTipo.comercial,
-      FunilTipo.captacao,
-      FunilTipo.venda_usados,
-      FunilTipo.pos_venda,
-    ];
+    const tipos: FunilTipo[] = [FunilTipo.comercial, FunilTipo.captacao];
     for (const tipo of tipos) {
       try {
         await this.ensureTenantHasFunil(tenantId, tipo);

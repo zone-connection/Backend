@@ -135,7 +135,11 @@ describe('ficha guiada na análise', () => {
       entrada,
       pessoa({ id: 'corretor-1', role: Role.corretor }),
     );
-    assert.equal(created.autorId, 'corretor-1');
+    assert.equal(
+      (created as { autorId?: string; autor?: { id: string } }).autorId ??
+        (created as { autor?: { id: string } }).autor?.id,
+      'corretor-1',
+    );
     assert.equal(created.gerenteId, 'gerente-1');
     assert.equal(created.status1, 'Em análise');
     assert.equal(created.status2, 'Andamento');

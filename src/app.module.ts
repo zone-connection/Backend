@@ -19,7 +19,6 @@ import { AgendaModule } from './agenda/agenda.module';
 import { GoogleCalendarModule } from './google-calendar/google-calendar.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { CaptacaoModule } from './captacao/captacao.module';
-import { ImoveisUsadosModule } from './imoveis-usados/imoveis-usados.module';
 import { PortalProprietarioModule } from './portal-proprietario/portal-proprietario.module';
 import { ParceriasModule } from './parcerias/parcerias.module';
 import { TarefasModule } from './tarefas/tarefas.module';
@@ -108,7 +107,6 @@ import { EvolutionModule } from './evolution/evolution.module';
     GoogleCalendarModule,
     TenantsModule,
     CaptacaoModule,
-    ImoveisUsadosModule,
     PortalProprietarioModule,
     ParceriasModule,
     TarefasModule,

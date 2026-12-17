@@ -56,6 +56,15 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
     this.running = true;
     try {
       if (!this.restoredCacaLead) {
+        await this.prisma.funil.updateMany({
+          where: {
+            atrasoLiberacaoDestino: AtrasoLiberacaoDestino.caca_lead,
+          },
+          data: {
+            atrasoLiberacaoDestino: AtrasoLiberacaoDestino.retrabalho,
+            atrasoLiberacaoAtiva: false,
+          },
+        });
         await this.restaurarCacaLeadNoFunil();
         this.restoredCacaLead = true;
         return;

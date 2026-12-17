@@ -45,6 +45,7 @@ function service(equipes: unknown[]) {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   ) as unknown as Restricao;
 }
 
