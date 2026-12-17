@@ -225,10 +225,6 @@ export class LeadsService {
     await this.ensureStageIsValid(tenantId, stage, placement.funilId);
 
     const telefone = dto.telefone.trim();
-    const frio = await this.leadFrioPorTelefone(tenantId, telefone);
-    if (frio) {
-      return this.adotarLeadFrio(frio.id, dto, requester, tenantId, assignment, stage, placement.funilId);
-    }
     await this.assertTelefoneDisponivel(tenantId, telefone);
     const phoneDigits = telefone.replace(/\D/g, "");
     const emailRaw = dto.email?.trim().toLowerCase() || "";

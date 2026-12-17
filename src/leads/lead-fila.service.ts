@@ -947,6 +947,7 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         where: {
           tenantId: config.tenantId,
           tipo: ContatoTipo.lead,
+          baseFria: false,
           perdidoAt: null,
           corretorId: { not: null },
           filaDistribuidoAt: { not: null },
@@ -1062,6 +1063,7 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         where: {
           tenantId: config.tenantId,
           tipo: ContatoTipo.lead,
+          baseFria: false,
           perdidoAt: null,
           corretorId: null,
           equipeId: { not: null },
@@ -1113,6 +1115,7 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
       where: {
         id: params.leadId,
         tenantId: params.tenantId,
+        baseFria: false,
         roletaPrazoAt: { lte: params.now },
         corretorId: { not: null },
         perdidoAt: null,
@@ -1176,6 +1179,7 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
     const claimed = await tx.lead.updateMany({
       where: {
         id: lead.id,
+        baseFria: false,
         corretorId: lead.corretorId,
         roletaPrazoAt: { lte: params.now },
         perdidoAt: null,
