@@ -107,6 +107,13 @@ function parsePhone(raw: string | null) {
     digits = digits.slice(2);
   }
   if (digits.length > 11) digits = digits.slice(-11);
+  // Sem DDD: o lead digitou só o número local. Não inventar (00).
+  if (digits.length === 9) {
+    return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+  }
+  if (digits.length === 8) {
+    return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+  }
   if (!/^\d{10,11}$/.test(digits)) return null;
   const ddd = digits.slice(0, 2);
   const local = digits.slice(2);

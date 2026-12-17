@@ -45,6 +45,14 @@ describe('mapMetaLeadFields', () => {
     assert.equal(mapped.rendaFaixa, 'R$ 2.850 a R$ 4.700');
   });
 
+  it('guarda celular sem DDD em vez de virar 000000000', () => {
+    const mapped = mapMetaLeadFields([
+      { name: 'full_name', values: ['João'] },
+      { name: 'phone_number', values: ['992215812'] },
+    ]);
+    assert.equal(mapped.telefone, '99221-5812');
+  });
+
   it('descobre telefone e e-mail pelo valor se o nome do campo for livre', () => {
     const mapped = mapMetaLeadFields([
       { name: 'full_name', values: ['Ana'] },
