@@ -47,7 +47,9 @@ import { ImportUsersDto } from './dto/import-users.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { QueryUsersDto } from './dto/query-users.dto';
 import {
+  applyPlanoModules,
   assertRoleAllowedForPlano,
+  isFinanceiroRoleAllowed,
   PLANO_MAX_USUARIOS,
   tenantTemTarefas,
 } from '../tenants/tenant-plan';
@@ -131,7 +133,12 @@ export class UsersService {
         cargo: dto.cargo,
         codigo: await nextUserCodigo(this.prisma, tenantId),
         creci,
-        comissaoPercentual: dto.comissaoPercentual ?? null,
+        comissaoPercentual:
+          (await this.comissaoDoCadastro(
+            tenantId,
+            dto.role,
+            dto.comissaoPercentual,
+          )) ?? null,
         cpf: dto.cpf?.trim() || null,
         rg: dto.rg?.trim() || null,
         endereco: dto.endereco?.trim() || null,
@@ -360,6 +367,38 @@ export class UsersService {
     return parsed;
   }
 
+  /**
+   * Percentual do perfil só existe com o módulo Financeiro e abaixo de administrador.
+   * Sem o módulo, o campo é ignorado para não mudar o cadastro desses tenants.
+   * Administrador não guarda percentual; uma alteração no lançamento não passa por aqui.
+   */
+  private async comissaoDoCadastro(
+    tenantId: string,
+    role: Role,
+    informado: number | null | undefined,
+  ): Promise<number | null | undefined> {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { plano: true, modules: true },
+    });
+    if (!tenant) {
+      throw new NotFoundException('Tenant não encontrado.');
+    }
+    const modules = applyPlanoModules(tenant.plano, tenant.modules);
+    if (!isFinanceiroRoleAllowed(tenant.plano, modules)) {
+      return undefined;
+    }
+    if (role === Role.admin || role === Role.super_admin) {
+      if (informado != null) {
+        throw new BadRequestException(
+          'Administradores não possuem percentual de comissão no cadastro.',
+        );
+      }
+      return null;
+    }
+    return informado ?? null;
+  }
+
   private async assertRoleAllowed(tenantId: string, role: Role) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -584,16 +623,29 @@ export class UsersService {
           : null
         : undefined;
     const creciStatus = dto.creciStatus;
+    const currentUser = await this.prisma.user.findFirst({
+      where: { id, tenantId },
+      select: { creci: true, creciStatus: true, role: true },
+    });
     if (creciStatus !== undefined || creci !== undefined) {
-      const current = await this.prisma.user.findFirst({
-        where: { id, tenantId },
-        select: { creci: true, creciStatus: true },
-      });
       this.assertCreciProcesso(
-        creciStatus ?? current?.creciStatus ?? CreciProcessoStatus.nao_iniciado,
-        creci !== undefined ? creci : (current?.creci ?? null),
+        creciStatus ??
+          currentUser?.creciStatus ??
+          CreciProcessoStatus.nao_iniciado,
+        creci !== undefined ? creci : (currentUser?.creci ?? null),
       );
     }
+    const roleEfetivo = dto.role ?? currentUser?.role ?? Role.corretor;
+    const comissaoPercentual =
+      dto.comissaoPercentual !== undefined ||
+      roleEfetivo === Role.admin ||
+      roleEfetivo === Role.super_admin
+        ? await this.comissaoDoCadastro(
+            tenantId,
+            roleEfetivo,
+            dto.comissaoPercentual,
+          )
+        : undefined;
 
     return this.prisma.user.update({
       where: { id },
@@ -608,9 +660,7 @@ export class UsersService {
         ...(dataNascimento !== undefined ? { dataNascimento } : {}),
         ...(dto.cargo !== undefined ? { cargo: dto.cargo } : {}),
         ...(creci !== undefined ? { creci } : {}),
-        ...(dto.comissaoPercentual !== undefined
-          ? { comissaoPercentual: dto.comissaoPercentual }
-          : {}),
+        ...(comissaoPercentual !== undefined ? { comissaoPercentual } : {}),
         ...(dto.cpf !== undefined
           ? { cpf: dto.cpf === null ? null : dto.cpf.trim() || null }
           : {}),
