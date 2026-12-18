@@ -22,6 +22,20 @@ export class PublicoEmpreendimentosController {
   }
 
   @Public()
+  @Get(':tenantSlug/:corretorSlug/:slug')
+  findPublicByCorretor(
+    @Param('tenantSlug') tenantSlug: string,
+    @Param('corretorSlug') corretorSlug: string,
+    @Param('slug') slug: string,
+  ) {
+    return this.empreendimentos.findPublicByCorretor(
+      tenantSlug,
+      corretorSlug,
+      slug,
+    );
+  }
+
+  @Public()
   @Get(':tenantSlug/:slug')
   findPublicBySlug(
     @Param('tenantSlug') tenantSlug: string,

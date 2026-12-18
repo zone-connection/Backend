@@ -33,6 +33,10 @@ import {
   CAPTACAO_IMOVEL_TIPO_LABEL,
   imovelTitulo,
 } from "../captacao/captacao.constants";
+import {
+  escolherCorretorPublico,
+  type CorretorPublico,
+} from "./corretor-publico";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -146,7 +150,7 @@ export class EmpreendimentosService {
   }
 
   /** Ficha pública para compartilhar (sem dados internos do CRM). */
-  async findPublic(id: string) {
+  async findPublic(id: string, compartilhador: CorretorPublico | null = null) {
     if (!UUID_RE.test(id)) {
       throw new NotFoundException("Empreendimento não encontrado.");
     }
@@ -164,7 +168,7 @@ export class EmpreendimentosService {
       orderBy: { updatedAt: "desc" },
     });
     return {
-      ...this.presentPublic(item),
+      ...this.presentPublic(item, compartilhador),
       imoveis: vinculados.map((row) =>
         this.presentPublicImovel(row, item.tenant.slug),
       ),
@@ -172,6 +176,35 @@ export class EmpreendimentosService {
   }
 
   async findPublicBySlug(tenantSlug: string, slug: string) {
+    const hit = await this.findPublicHit(tenantSlug, slug);
+    return this.findPublic(hit.id);
+  }
+
+  async findPublicByCorretor(
+    tenantSlug: string,
+    corretorSlug: string,
+    slug: string,
+  ) {
+    const hit = await this.findPublicHit(tenantSlug, slug);
+    const users = await this.prisma.user.findMany({
+      where: { tenantId: hit.tenantId, status: "ativo" },
+      select: {
+        name: true,
+        codigo: true,
+        email: true,
+        phone: true,
+        whatsapp: true,
+        creci: true,
+      },
+    });
+    const compartilhador = escolherCorretorPublico(users, corretorSlug);
+    if (!compartilhador) {
+      throw new NotFoundException("Empreendimento não encontrado.");
+    }
+    return this.findPublic(hit.id, compartilhador);
+  }
+
+  private async findPublicHit(tenantSlug: string, slug: string) {
     const tenant = await this.prisma.tenant.findFirst({
       where: { slug: tenantSlug },
       select: { id: true },
@@ -184,7 +217,7 @@ export class EmpreendimentosService {
     });
     const hit = rows.find((row) => slugifyPublico(row.nome) === slug);
     if (!hit) throw new NotFoundException("Empreendimento não encontrado.");
-    return this.findPublic(hit.id);
+    return { id: hit.id, tenantId: tenant.id };
   }
 
   async listPublicCatalog(tenantSlug: string) {
@@ -312,6 +345,7 @@ export class EmpreendimentosService {
         primaryColor: string | null;
       };
     },
+    compartilhador: CorretorPublico | null = null,
   ) {
     const stored = resolveEmpreendimentoImages(item);
     const vitrine = aplicarValorM2NaVitrine(
@@ -354,6 +388,7 @@ export class EmpreendimentosService {
       imobiliariaCidade: item.tenant.cidade || null,
       creci: item.tenant.creci || null,
       cor: item.tenant.primaryColor || item.cor,
+      compartilhador,
     };
   }
 
