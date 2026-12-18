@@ -755,25 +755,6 @@ export class UsersService {
       }
     }
 
-    const equipeGerenciada = await this.prisma.equipe.findFirst({
-      where: { tenantId, gerenteId: id },
-      select: { id: true, name: true },
-    });
-    if (equipeGerenciada) {
-      throw new BadRequestException(
-        `Este usuário é gerente da equipe "${equipeGerenciada.name}". Troque o gerente da equipe ou remova a equipe antes de excluí-lo.`,
-      );
-    }
-
-    const comissoes = await this.prisma.financeiroComissao.count({
-      where: { tenantId, corretorId: id },
-    });
-    if (comissoes > 0) {
-      throw new BadRequestException(
-        'Este usuário possui comissões vinculadas. Inative a conta em vez de excluir, para preservar o histórico financeiro.',
-      );
-    }
-
     try {
       await this.prisma.$transaction(async (tx) => {
         await this.detachUserReferences(tx, id, requester.id);
@@ -782,10 +763,10 @@ export class UsersService {
     } catch (err) {
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
-        err.code === 'P2003'
+        (err.code === 'P2003' || err.code === 'P2002')
       ) {
         throw new BadRequestException(
-          'Não foi possível excluir: há registros vinculados a este usuário. Inative a conta ou remova os vínculos primeiro.',
+          'Não foi possível excluir: ainda há um registro obrigatório ligado a este usuário.',
         );
       }
       throw err;
@@ -871,6 +852,230 @@ export class UsersService {
     });
 
     return user;
+  }
+
+  /**
+   * Tira o usuário dos registros da operação antes de apagá-lo.
+   * Leads, vendas, comissões e histórico permanecem.
+   * Autor obrigatório passa para quem excluiu. Vínculo opcional fica vazio.
+   */
+  private async detachUserReferences(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    fallbackUserId: string,
+  ): Promise<void> {
+    await tx.notificacao.deleteMany({ where: { userId } });
+    await tx.userSessionSegment.deleteMany({ where: { userId } });
+    await tx.userGoogleCalendar.deleteMany({ where: { userId } });
+    await tx.leadFilaMembro.deleteMany({ where: { userId } });
+    await tx.lembretePessoal.deleteMany({ where: { userId } });
+
+    const clear = (
+      model: { updateMany: (args: unknown) => Promise<unknown> },
+      field: string,
+    ) =>
+      model.updateMany({
+        where: { [field]: userId },
+        data: { [field]: null },
+      });
+    const keep = (
+      model: { updateMany: (args: unknown) => Promise<unknown> },
+      field: string,
+    ) =>
+      model.updateMany({
+        where: { [field]: userId },
+        data: { [field]: fallbackUserId },
+      });
+
+    await tx.user.update({ where: { id: userId }, data: { equipeId: null } });
+    await this.reassignEquipeGerente(tx, userId, fallbackUserId);
+
+    await clear(tx.lead, 'corretorId');
+    await clear(tx.lead, 'perdidoPorId');
+    await clear(tx.leadEmpreendimentoInteresse, 'corretorId');
+    await clear(tx.leadReatribuicao, 'actorId');
+    await keep(tx.leadPrazoAdiamento, 'autorId');
+    await keep(tx.triagemEvent, 'autorId');
+    await keep(tx.checklistMarcacao, 'autorId');
+
+    await clear(tx.documentacao, 'corretorId');
+    await clear(tx.documentacao, 'gerenteId');
+    await keep(tx.documentacao, 'autorId');
+    await keep(tx.processo, 'autorId');
+    await clear(tx.processo, 'corretorId');
+    await clear(tx.processo, 'gerenteId');
+    await keep(tx.processoRetorno, 'autorId');
+    await keep(tx.processoPendencia, 'autorId');
+    await keep(tx.processoPendenciaCorrecao, 'autorId');
+    await keep(tx.processoMovimento, 'autorId');
+    await keep(tx.cadastroVenda, 'autorId');
+    await clear(tx.cadastroVenda, 'corretorId');
+    await keep(tx.contratoDocumento, 'autorId');
+
+    await clear(tx.proposta, 'corretorId');
+    await keep(tx.proposta, 'autorId');
+    await clear(tx.propostaVinculo, 'corretorId');
+    await clear(tx.propostaVinculo, 'removidoPorId');
+    await this.reassignPublicLinks(tx, userId, fallbackUserId);
+
+    await clear(tx.analise, 'analistaId');
+    await keep(tx.analise, 'autorId');
+    await clear(tx.empreendimento, 'corretorId');
+
+    await clear(tx.agendamento, 'atribuidoParaId');
+    await clear(tx.agendamento, 'alvoGerenteId');
+    await clear(tx.agendamento, 'aprovadoPorId');
+    await clear(tx.agendamento, 'rhUserId');
+    await keep(tx.agendamento, 'autorId');
+    await keep(tx.agendamentoHistorico, 'autorId');
+
+    await clear(tx.meta, 'corretorId');
+    await clear(tx.meta, 'gerenteId');
+    await keep(tx.meta, 'criadorId');
+    await clear(tx.metaRecorrencia, 'corretorId');
+    await clear(tx.metaRecorrencia, 'gerenteId');
+    await keep(tx.metaRecorrencia, 'criadorId');
+
+    await keep(tx.financeiroComissao, 'corretorId');
+    await clear(tx.financeiroComissao, 'gerenteId');
+
+    await keep(tx.oportunidadeCaptacao, 'responsavelId');
+    await keep(tx.captacao, 'responsavelId');
+    await clear(tx.captacaoHistorico, 'autorId');
+    await keep(tx.vendaUsado, 'responsavelId');
+    await clear(tx.vendaUsado, 'posVendaRecusadoPorId');
+    await clear(tx.vendaUsadoHistorico, 'autorId');
+    await keep(tx.vendaUsadoVisita, 'responsavelId');
+    await keep(tx.vendaUsadoProposta, 'responsavelId');
+    await clear(tx.vendaUsadoNegociacaoMovimento, 'responsavelId');
+    await keep(tx.vendaUsadoFechamento, 'responsavelId');
+    await clear(tx.vendaUsadoDocumento, 'analistaId');
+    await clear(tx.vendaUsadoContrato, 'assinadoPorId');
+    await keep(tx.vendaUsadoPosVenda, 'responsavelId');
+    await clear(tx.vendaUsadoPosVenda, 'encaminhadoPorId');
+    await clear(tx.vendaUsadoPosVendaPendencia, 'responsavelId');
+
+    await clear(tx.imovelChave, 'responsavelAtualId');
+    await clear(tx.imovelChaveMovimento, 'responsavelId');
+    await clear(tx.muralChave, 'responsavelAtualId');
+    await clear(tx.muralChave, 'retiradoPorId');
+    await clear(tx.muralChave, 'retiradaRegistradaPorId');
+    await keep(tx.muralChaveMovimento, 'autorId');
+    await clear(tx.muralChaveMovimento, 'quemRetirouId');
+    await clear(tx.muralChaveMovimento, 'quemRegistrouRetiradaId');
+    await clear(tx.muralChaveMovimento, 'quemDevolveuId');
+    await clear(tx.muralChaveMovimento, 'quemRecebeuDevolucaoId');
+    await clear(tx.muralChaveMovimento, 'confirmadoParaId');
+
+    await keep(tx.tarefa, 'responsavelId');
+    await keep(tx.tarefa, 'criadoPorId');
+    await keep(tx.tarefaComentario, 'autorId');
+
+    await clear(tx.rhCandidato, 'responsavelId');
+    await clear(tx.rhCandidato, 'encerradoPorId');
+    await clear(tx.rhCandidato, 'userId');
+    await clear(tx.rhCandidatoHistorico, 'autorId');
+    await clear(tx.rhTreinamento, 'userId');
+    await clear(tx.rhTreinamento, 'autorId');
+    await clear(tx.rhModeloContrato, 'autorId');
+    await clear(tx.rhDocumento, 'userId');
+    await clear(tx.rhDocumento, 'autorId');
+
+    await clear(tx.parceria, 'convidadoPorId');
+    await clear(tx.parceriaParticipacao, 'responsavelCasaId');
+    await clear(tx.documentoTag, 'createdById');
+    await clear(tx.arquivoDocumento, 'uploadedById');
+    await clear(tx.arquivoEvento, 'userId');
+    await clear(tx.arquivoShareLink, 'createdById');
+    await clear(tx.onboarding, 'responsavelId');
+    await clear(tx.onboardingHistorico, 'autorId');
+    await clear(tx.suporteChamado, 'responsavelId');
+    await clear(tx.suporteMensagem, 'autorId');
+    await clear(tx.suporteHistorico, 'autorId');
+    await clear(tx.melhoriaSolicitacao, 'responsavelId');
+    await clear(tx.melhoriaComentario, 'autorId');
+    await clear(tx.melhoriaHistorico, 'autorId');
+    await tx.user.updateMany({
+      where: { desligadoPorId: userId },
+      data: { desligadoPorId: null },
+    });
+  }
+
+  /**
+   * A equipe continua. O gerente é único, então o cargo passa para quem excluiu
+   * ou para outro admin/gerente que ainda não lidera uma equipe.
+   */
+  private async reassignEquipeGerente(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    fallbackUserId: string,
+  ) {
+    const team = await tx.equipe.findFirst({
+      where: { gerenteId: userId },
+      select: { id: true, tenantId: true },
+    });
+    if (!team) return;
+
+    const fallbackBusy = await tx.equipe.findFirst({
+      where: { gerenteId: fallbackUserId },
+      select: { id: true },
+    });
+    let nextGerenteId = fallbackUserId;
+    if (fallbackBusy) {
+      const other = await tx.user.findFirst({
+        where: {
+          tenantId: team.tenantId,
+          id: { not: userId },
+          status: UserStatus.ativo,
+          role: { in: [Role.admin, Role.gerente] },
+          equipeGerenciada: { is: null },
+        },
+        orderBy: { createdAt: 'asc' },
+        select: { id: true },
+      });
+      if (!other) {
+        throw new BadRequestException(
+          'A equipe precisa de outro gerente antes de excluir este usuário.',
+        );
+      }
+      nextGerenteId = other.id;
+    }
+    await tx.equipe.update({
+      where: { id: team.id },
+      data: { gerenteId: nextGerenteId },
+    });
+  }
+
+  /** O link público é único por imóvel e corretor. Conflito some; o resto muda de dono. */
+  private async reassignPublicLinks(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    fallbackUserId: string,
+  ) {
+    const links = await tx.propostaPublicaLink.findMany({
+      where: { corretorId: userId },
+      select: { id: true, imovelId: true },
+    });
+    if (links.length === 0) return;
+    const taken = new Set(
+      (
+        await tx.propostaPublicaLink.findMany({
+          where: { corretorId: fallbackUserId },
+          select: { imovelId: true },
+        })
+      ).map((row) => row.imovelId),
+    );
+    const conflict = links.filter((row) => taken.has(row.imovelId)).map((row) => row.id);
+    const keep = links.filter((row) => !taken.has(row.imovelId)).map((row) => row.id);
+    if (conflict.length > 0) {
+      await tx.propostaPublicaLink.deleteMany({ where: { id: { in: conflict } } });
+    }
+    if (keep.length > 0) {
+      await tx.propostaPublicaLink.updateMany({
+        where: { id: { in: keep } },
+        data: { corretorId: fallbackUserId },
+      });
+    }
   }
 
   /**
@@ -1089,109 +1294,6 @@ export class UsersService {
         'O plano Solo permite apenas um administrador. Cadastre o usuário extra como Assistente.',
       );
     }
-  }
-
-  /**
-   * Solta FKs que impedem o DELETE (metas, agenda, autoria) e apaga dados pessoais.
-   * Histórico comercial permanece, apontando para quem excluiu quando a coluna é obrigatória.
-   */
-  private async detachUserReferences(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    fallbackUserId: string,
-  ): Promise<void> {
-    await tx.notificacao.deleteMany({ where: { userId } });
-    await tx.userSessionSegment.deleteMany({ where: { userId } });
-    await tx.userGoogleCalendar.deleteMany({ where: { userId } });
-
-    await tx.lead.updateMany({
-      where: { corretorId: userId },
-      data: { corretorId: null },
-    });
-    await tx.lead.updateMany({
-      where: { perdidoPorId: userId },
-      data: { perdidoPorId: null },
-    });
-
-    await tx.documentacao.updateMany({
-      where: { corretorId: userId },
-      data: { corretorId: null },
-    });
-    await tx.documentacao.updateMany({
-      where: { gerenteId: userId },
-      data: { gerenteId: null },
-    });
-    await tx.documentacao.updateMany({
-      where: { autorId: userId },
-      data: { autorId: fallbackUserId },
-    });
-
-    await tx.proposta.updateMany({
-      where: { corretorId: userId },
-      data: { corretorId: null },
-    });
-    await tx.proposta.updateMany({
-      where: { autorId: userId },
-      data: { autorId: fallbackUserId },
-    });
-
-    await tx.analise.updateMany({
-      where: { analistaId: userId },
-      data: { analistaId: null },
-    });
-    await tx.analise.updateMany({
-      where: { autorId: userId },
-      data: { autorId: fallbackUserId },
-    });
-
-    await tx.agendamento.updateMany({
-      where: { atribuidoParaId: userId },
-      data: { atribuidoParaId: null },
-    });
-    await tx.agendamento.updateMany({
-      where: { alvoGerenteId: userId },
-      data: { alvoGerenteId: null },
-    });
-    await tx.agendamento.updateMany({
-      where: { aprovadoPorId: userId },
-      data: { aprovadoPorId: null },
-    });
-    await tx.agendamento.updateMany({
-      where: { autorId: userId },
-      data: { autorId: fallbackUserId },
-    });
-
-    await tx.triagemEvent.updateMany({
-      where: { autorId: userId },
-      data: { autorId: fallbackUserId },
-    });
-    await tx.leadPrazoAdiamento.updateMany({
-      where: { autorId: userId },
-      data: { autorId: fallbackUserId },
-    });
-
-    await tx.meta.updateMany({
-      where: { criadorId: userId },
-      data: { criadorId: fallbackUserId },
-    });
-    await tx.meta.updateMany({
-      where: { corretorId: userId },
-      data: { corretorId: null },
-    });
-    await tx.meta.updateMany({
-      where: { gerenteId: userId },
-      data: { gerenteId: null },
-    });
-
-    await tx.financeiroComissao.updateMany({
-      where: { gerenteId: userId },
-      data: { gerenteId: null },
-    });
-
-    await tx.user.update({
-      where: { id: userId },
-      data: { equipeId: null },
-    });
   }
 
   private async ensurePlatformSuperAdmin(id: string): Promise<void> {
