@@ -253,6 +253,14 @@ export class LeadsController {
     return this.leadsService.historicoAtribuicao(id, requester);
   }
 
+  @Get(':id/imoveis-compativeis')
+  imoveisCompativeis(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.leadsService.imoveisCompativeis(id, requester);
+  }
+
   @Get(':id')
   findOne(
     @Param('id', ParseUUIDPipe) id: string,

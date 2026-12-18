@@ -48,7 +48,18 @@ const NEIGH_HINTS = ['bairro', 'neighborhood', 'district'];
 const ADDRESS_HINTS = ['street_address', 'endereco', 'address', 'logradouro'];
 const ZIP_HINTS = ['zip_code', 'post_code', 'postal', 'cep'];
 const INCOME_HINTS = ['renda_mensal', 'renda', 'income', 'salary', 'salario'];
-const INCOME_TYPE_HINTS = ['tipo_de_renda', 'tipo_renda', 'profissao', 'occupation'];
+const INCOME_TYPE_HINTS = [
+  'tipo_de_renda',
+  'tipo_da_renda',
+  'tipo_renda',
+  'regime_de_trabalho',
+  'regime',
+  'profissao',
+  'ocupacao',
+  'occupation',
+  'vinculo',
+  'fonte_de_renda',
+];
 const MARITAL_HINTS = ['estado_civil', 'marital', 'civil'];
 const CPF_HINTS = ['cpf'];
 const RG_HINTS = ['rg', 'identidade'];
@@ -79,6 +90,49 @@ function firstValue(field: MetaLeadField) {
 
 function hintMatch(key: string, hints: string[]) {
   return hints.some((hint) => key === hint || key.includes(hint));
+}
+
+/** "Tipo de renda" também contém "renda". Não pode virar valor de renda. */
+function isTipoRendaKey(key: string) {
+  if (hintMatch(key, INCOME_TYPE_HINTS)) return true;
+  return key.includes('tipo') && key.includes('renda');
+}
+
+function canonTipoRenda(raw: string | null) {
+  if (!raw?.trim()) return null;
+  const n = normalizeKey(raw);
+  if (n.includes('clt') || n.includes('assalari') || n.includes('carteira')) {
+    return 'CLT';
+  }
+  if (n.includes('autonom')) return 'Autônomo';
+  if (n.includes('empres')) return 'Empresário';
+  if (n.includes('public')) return 'Funcionário público';
+  if (n.includes('aposent')) return 'Aposentado';
+  if (n.includes('mista')) return 'Renda mista';
+  if (n === 'outro' || n === 'outros') return 'Outros';
+  return raw.trim().slice(0, 60);
+}
+
+function pickTipoRenda(byName: Map<string, string>) {
+  for (const [key, value] of byName) {
+    if (!isTipoRendaKey(key)) continue;
+    const canon = canonTipoRenda(value);
+    if (canon) return canon;
+  }
+  return null;
+}
+
+function pickIncome(byName: Map<string, string>) {
+  for (const hint of INCOME_HINTS) {
+    if (isTipoRendaKey(hint)) continue;
+    const exact = byName.get(hint);
+    if (exact) return exact;
+  }
+  for (const [key, value] of byName) {
+    if (isTipoRendaKey(key)) continue;
+    if (hintMatch(key, INCOME_HINTS) && value) return value;
+  }
+  return null;
 }
 
 function pickByHint(byName: Map<string, string>, hints: string[]) {
@@ -235,7 +289,8 @@ export function mapMetaLeadFields(fields: MetaLeadField[]): MappedMetaLead {
     joined ||
     null;
 
-  const income = parseIncome(pickByHint(byName, INCOME_HINTS));
+  const tipoRenda = pickTipoRenda(byName);
+  const income = parseIncome(pickIncome(byName));
   const extraTags: string[] = [];
   if (income.faixa) extraTags.push(`Faixa de renda: ${income.faixa}`);
   for (const [key, value] of byName) {
@@ -255,7 +310,7 @@ export function mapMetaLeadFields(fields: MetaLeadField[]): MappedMetaLead {
     cep: parseCep(pickByHint(byName, ZIP_HINTS)),
     renda: income.renda,
     rendaFaixa: income.faixa,
-    tipoRenda: pickByHint(byName, INCOME_TYPE_HINTS),
+    tipoRenda,
     estadoCivil: pickByHint(byName, MARITAL_HINTS),
     cpf: parseCpf(pickByHint(byName, CPF_HINTS)) ?? scanCpf(byName),
     rg: pickByHint(byName, RG_HINTS),

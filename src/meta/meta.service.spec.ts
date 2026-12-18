@@ -56,8 +56,13 @@ function createService(opts: {
   duplicateDelivery?: boolean;
   existingLink?: { leadId: string } | null;
   existingLeadgenIds?: string[];
-  existingLeads?: Record<string, unknown>[];
+  existingLeads?: Array<{
+    id: string;
+    tipoRenda?: string | null;
+    [key: string]: unknown;
+  }>;
   reengajamentos?: string[];
+  leadUpdates?: Record<string, unknown>[];
 }) {
   const createdLeads: unknown[] = [];
   const deletedKeys: string[] = [];
@@ -105,12 +110,22 @@ function createService(opts: {
     lead: {
       findFirst: async () => null,
       findMany: async () => opts.existingLeads ?? [],
+      findUnique: async (args: { where: { id: string } }) => {
+        const row = (opts.existingLeads ?? []).find(
+          (lead) => lead.id === args.where.id,
+        );
+        if (!row) return null;
+        return { tipoRenda: row.tipoRenda ?? null };
+      },
       create: async (args: { data: Record<string, unknown> }) => {
         const row = { id: 'crm-lead-1', tags: [], ...args.data };
         createdLeads.push(row);
         return row;
       },
-      update: async () => ({}),
+      update: async (args: { data: Record<string, unknown> }) => {
+        opts.leadUpdates?.push(args.data);
+        return {};
+      },
     },
     empreendimento: {
       findFirst: async () => null,
@@ -354,6 +369,40 @@ describe('MetaService.handleWebhook', () => {
     assert.equal(upserts.length, 0);
     assert.deepEqual(reengajamentos, ['corretor-1']);
     assert.deepEqual(result, { ok: true, leadIds: ['lead-antigo'] });
+  });
+
+  it('reinscrição preenche tipo de renda quando o lead ainda não tem', async () => {
+    const leadUpdates: Record<string, unknown>[] = [];
+    const { service, createdLeads } = createService({
+      connection: { tenantId: TENANT_ID, pageAccessToken: 'page-token' },
+      existingLeads: [
+        {
+          id: 'lead-antigo',
+          nome: 'Ana Silva',
+          telefone: '(11) 99999-8888',
+          origem: 'Facebook Ads',
+          cidade: 'São Paulo',
+          corretorId: 'corretor-1',
+          perdidoAt: null,
+          tags: [],
+          tipoRenda: null,
+          createdAt: new Date('2026-11-01T00:00:00.000Z'),
+          metaLink: { id: 'link-1' },
+        },
+      ],
+      graphLead: {
+        id: LEADGEN_ID,
+        field_data: [
+          { name: 'full_name', values: ['Ana Silva'] },
+          { name: 'phone_number', values: ['11999998888'] },
+          { name: 'Qual o tipo da sua renda?', values: ['CLT'] },
+        ],
+      },
+      leadUpdates,
+    });
+    await service.handleWebhook(payload());
+    assert.equal(createdLeads.length, 0);
+    assert.deepEqual(leadUpdates, [{ tipoRenda: 'CLT' }]);
   });
 
   it('ping dummy da ferramenta de teste: cria lead sem chamar Graph API', async () => {

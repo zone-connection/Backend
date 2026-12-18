@@ -755,6 +755,7 @@ export class MetaService {
   ) {
     const existente = await this.findExistingLead(mapped, tenantId);
     if (existente) {
+      await this.preencherTipoRenda(existente.id, mapped.tipoRenda);
       this.logger.log(
         `Lead reengajado crmLeadId=${existente.id} tenantId=${tenantId} leadgen_id=${event.leadgenId} perdido=${Boolean(existente.perdidoAt)}`,
       );
@@ -841,6 +842,21 @@ export class MetaService {
       },
       created: true,
     };
+  }
+
+  /** Só preenche quando o lead ainda está sem tipo de renda. */
+  private async preencherTipoRenda(leadId: string, tipoRenda: string | null) {
+    const valor = tipoRenda?.trim();
+    if (!valor) return;
+    const atual = await this.prisma.lead.findUnique({
+      where: { id: leadId },
+      select: { tipoRenda: true },
+    });
+    if (!atual || atual.tipoRenda?.trim()) return;
+    await this.prisma.lead.update({
+      where: { id: leadId },
+      data: { tipoRenda: valor.slice(0, 60) },
+    });
   }
 
   /**

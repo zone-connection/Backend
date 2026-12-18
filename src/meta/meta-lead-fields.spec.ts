@@ -87,4 +87,22 @@ describe('mapMetaLeadFields', () => {
     assert.equal(mapped.empreendimentoNome, 'Metrocasa Clube Vila das Belezas');
     assert.equal(mapped.extraTags.some((t) => /corretor|equipe/i.test(t)), false);
   });
+
+  it('lê tipo de renda mesmo quando a pergunta não é o rótulo exato', () => {
+    const mapped = mapMetaLeadFields([
+      { name: 'full_name', values: ['Patrícia'] },
+      { name: 'Qual o tipo da sua renda?', values: ['assalariado'] },
+      { name: 'Renda mensal', values: ['R$ 22.000'] },
+    ]);
+    assert.equal(mapped.tipoRenda, 'CLT');
+    assert.equal(mapped.renda, 22000);
+  });
+
+  it('regime de trabalho entra como tipo de renda', () => {
+    const mapped = mapMetaLeadFields([
+      { name: 'Regime de trabalho', values: ['Autônomo'] },
+    ]);
+    assert.equal(mapped.tipoRenda, 'Autônomo');
+    assert.equal(mapped.renda, null);
+  });
 });

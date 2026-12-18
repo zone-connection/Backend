@@ -71,6 +71,7 @@ import {
   LEAD_VENDA_OU_VGV_MESSAGE,
   leadImpedeRedistribuicao,
 } from './lead-redistribuicao.util';
+import { rendaComparavelDoLead } from './lead-renda-compativel';
 import type { LeadNotifySnapshot } from '../lead-notify/lead-notify.messages';
 import { PresenceService } from '../presence/presence.service';
 import {
@@ -1494,6 +1495,54 @@ export class LeadsService {
 
     await this.ensureCanAccess(lead, requester);
     return this.decorateOne(lead, requester);
+  }
+
+  /** Imóveis gerais cuja renda a partir de cabe na renda do lead. */
+  async imoveisCompativeis(id: string, requester: AuthenticatedUser) {
+    const tenantId = requireTenantId(requester);
+    const lead = await this.findOne(id, requester);
+    const rendaLead = rendaComparavelDoLead(lead.renda, lead.tags);
+    if (rendaLead == null) {
+      return { rendaLead: null, imoveis: [] };
+    }
+
+    const imoveis = await this.prisma.empreendimento.findMany({
+      where: {
+        tenantId,
+        ativo: true,
+        rendaAPartirDe: { not: null, lte: rendaLead },
+      },
+      select: {
+        id: true,
+        nome: true,
+        cidade: true,
+        endereco: true,
+        tipo: true,
+        quartos: true,
+        valorReferencia: true,
+        rendaAPartirDe: true,
+        imagemUrl: true,
+        construtora: { select: { nome: true } },
+      },
+      orderBy: [{ rendaAPartirDe: 'desc' }, { nome: 'asc' }],
+      take: 200,
+    });
+
+    return {
+      rendaLead,
+      imoveis: imoveis.map((item) => ({
+        id: item.id,
+        nome: item.nome,
+        cidade: item.cidade,
+        endereco: item.endereco,
+        tipo: item.tipo,
+        quartos: item.quartos,
+        valorReferencia: item.valorReferencia,
+        rendaAPartirDe: item.rendaAPartirDe,
+        imagemUrl: item.imagemUrl,
+        construtora: item.construtora?.nome ?? null,
+      })),
+    };
   }
 
   private async isSoloTenant(tenantId: string): Promise<boolean> {
