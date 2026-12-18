@@ -98,6 +98,7 @@ const imovelInclude = {
       id: true,
       valorPretendido: true,
       funilEtapa: { select: { id: true, label: true, papel: true } },
+      responsavel: { select: { id: true, name: true } },
     },
     orderBy: { createdAt: 'desc' as const },
     take: 1,
