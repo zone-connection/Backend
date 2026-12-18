@@ -169,6 +169,16 @@ function createService(opts: {
       comercialPlacement: async () => ({ funilId: 'funil-1', stage: 'novo' }),
     } as never,
     { atribuirNovoLead: async () => undefined } as never,
+    {
+      isRhForm: async () => false,
+      candidatoIdByLeadgen: async () => null,
+      settle: async () => ({
+        candidatoId: 'cand-1',
+        created: true,
+        reengaged: false,
+        duplicate: false,
+      }),
+    } as never,
   );
 
   return { service, createdLeads, deletedKeys, upserts };
@@ -389,6 +399,82 @@ describe('MetaService.syncActiveConnections', () => {
     assert.equal(result.skipped, 1);
     assert.equal(createdLeads.length, 1);
     assert.equal((createdLeads[0] as { nome: string }).nome, 'Carmen Guimaraes');
+  });
+
+  it('formulário marcado como RH cria candidato e não cria lead comercial', async () => {
+    const createdLeads: unknown[] = [];
+    const settled: string[] = [];
+    const prisma = {
+      tenantMetaConnection: {
+        findFirst: async () => ({
+          tenantId: TENANT_ID,
+          pageAccessToken: 'page-token',
+        }),
+        findMany: async () => [],
+      },
+      metaWebhookDelivery: {
+        create: async () => ({ id: 'delivery-1' }),
+        delete: async () => ({}),
+      },
+      leadMetaLink: {
+        findUnique: async () => null,
+        upsert: async () => ({}),
+      },
+      lead: {
+        create: async (args: { data: Record<string, unknown> }) => {
+          createdLeads.push(args.data);
+          return { id: 'crm-lead-1', ...args.data };
+        },
+      },
+    };
+    const service = new MetaService(
+      prisma as never,
+      { get: () => undefined } as never,
+      {
+        fetchLead: async () => ({
+          id: LEADGEN_ID,
+          form_id: 'form-rh',
+          field_data: [
+            { name: 'full_name', values: ['Ana Silva'] },
+            { name: 'phone_number', values: ['11999998888'] },
+          ],
+        }),
+        fetchAdAttribution: async () => ({
+          campaignId: 'camp-rh',
+          campaignName: 'Recrutamento de corretores',
+          adId: null,
+          adName: null,
+          formId: 'form-rh',
+          formName: 'Quero ser corretor',
+          costPerLead: null,
+          costCurrency: 'BRL',
+        }),
+      } as never,
+      { notifyNewLead: async () => undefined } as never,
+      { comercialPlacement: async () => ({ funilId: 'funil-1', stage: 'novo' }) } as never,
+      { atribuirNovoLead: async () => undefined } as never,
+      {
+        isRhForm: async (_tenantId: string, formId?: string | null) =>
+          formId === 'form-rh',
+        candidatoIdByLeadgen: async () => null,
+        settle: async (params: { leadgenId: string }) => {
+          settled.push(params.leadgenId);
+          return {
+            candidatoId: 'cand-1',
+            created: true,
+            reengaged: false,
+            duplicate: false,
+          };
+        },
+      } as never,
+    );
+
+    const rhPayload = payload();
+    rhPayload.entry[0].changes[0].value.form_id = 'form-rh';
+    const result = await service.handleWebhook(rhPayload);
+    assert.deepEqual(result, { ok: true, leadIds: ['cand-1'] });
+    assert.equal(createdLeads.length, 0);
+    assert.deepEqual(settled, [LEADGEN_ID]);
   });
 
   it('não reimporta leadgen já vinculado', async () => {

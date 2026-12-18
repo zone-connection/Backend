@@ -459,6 +459,96 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
       err instanceof Error ? err.stack : err,
     );
   }
+  try {
+    await ensureMetaRhFormsSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar os formulários Meta do RH.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+}
+
+export async function ensureMetaRhFormsSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "tenant_meta_rh_forms" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "pageId" TEXT NOT NULL,
+      "formId" TEXT NOT NULL,
+      "formName" TEXT NOT NULL DEFAULT '',
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "tenant_meta_rh_forms_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "tenant_meta_rh_forms_tenantId_formId_key"
+      ON "tenant_meta_rh_forms"("tenantId", "formId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "tenant_meta_rh_forms_tenantId_pageId_idx"
+      ON "tenant_meta_rh_forms"("tenantId", "pageId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'tenant_meta_rh_forms_tenantId_fkey'
+      ) THEN
+        ALTER TABLE "tenant_meta_rh_forms"
+          ADD CONSTRAINT "tenant_meta_rh_forms_tenantId_fkey"
+          FOREIGN KEY ("tenantId") REFERENCES "tenants"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "rh_candidatos"
+      ADD COLUMN IF NOT EXISTS "origem" TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "campanhaNome" TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "formId" TEXT,
+      ADD COLUMN IF NOT EXISTS "formNome" TEXT NOT NULL DEFAULT ''
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "rh_candidatos_formId_idx"
+      ON "rh_candidatos"("formId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "rh_candidato_meta_links" (
+      "id" TEXT NOT NULL,
+      "candidatoId" TEXT NOT NULL,
+      "leadgenId" TEXT NOT NULL,
+      "pageId" TEXT NOT NULL,
+      "formId" TEXT,
+      "formName" TEXT,
+      "campaignId" TEXT,
+      "campaignName" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "rh_candidato_meta_links_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "rh_candidato_meta_links_leadgenId_key"
+      ON "rh_candidato_meta_links"("leadgenId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "rh_candidato_meta_links_candidatoId_idx"
+      ON "rh_candidato_meta_links"("candidatoId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'rh_candidato_meta_links_candidatoId_fkey'
+      ) THEN
+        ALTER TABLE "rh_candidato_meta_links"
+          ADD CONSTRAINT "rh_candidato_meta_links_candidatoId_fkey"
+          FOREIGN KEY ("candidatoId") REFERENCES "rh_candidatos"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
+  `);
 }
 
 export async function ensureConstrutoraCepSchema(prisma: PrismaService) {

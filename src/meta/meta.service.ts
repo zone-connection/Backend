@@ -16,6 +16,7 @@ import { decryptPageAccessToken, metaTokenKey } from './meta-token.crypto';
 import { LeadNotifyService } from '../lead-notify/lead-notify.service';
 import { FunisService } from '../funis/funis.service';
 import { LeadFilaService } from '../leads/lead-fila.service';
+import { RhMetaIntakeService } from '../rh/rh-meta-intake.service';
 import {
   emptyMappedMetaLead,
   mapMetaLeadFields,
@@ -51,6 +52,7 @@ export class MetaService {
     private readonly leadNotify: LeadNotifyService,
     private readonly funis: FunisService,
     private readonly fila: LeadFilaService,
+    private readonly rhIntake: RhMetaIntakeService,
   ) {}
 
   verifyChallenge(mode?: string, token?: string, challenge?: string) {
@@ -230,6 +232,7 @@ export class MetaService {
       where: { leadgenId },
       select: { leadId: true },
     });
+    const existingRh = await this.rhIntake.candidatoIdByLeadgen(leadgenId);
 
     const event: LeadgenEvent = {
       leadgenId,
@@ -260,6 +263,7 @@ export class MetaService {
       await this.syncLeadOrigemCampanha(existingLink.leadId, known);
       return 'skipped';
     }
+    if (existingRh) return 'skipped';
 
     this.logger.log(
       `Importando lead da Graph leadgen_id=${leadgenId} tenantId=${connection.tenantId} campos=${metaFieldKeys(fields)} telefone=${mapped.telefone ?? 'vazio'} email=${mapped.email ?? 'vazio'}`,
@@ -269,6 +273,25 @@ export class MetaService {
       await this.loadAttribution(connection.pageAccessToken, event),
       formName,
     );
+    if (await this.rhIntake.isRhForm(connection.tenantId, event.formId)) {
+      const outcome = await this.rhIntake.settle({
+        tenantId: connection.tenantId,
+        pageId: connection.pageId,
+        leadgenId,
+        mapped,
+        fields,
+        attribution: {
+          campaignId: attribution?.campaignId ?? null,
+          campaignName: attribution?.campaignName ?? null,
+          formId: event.formId,
+          formName: attribution?.formName ?? formName ?? null,
+        },
+      });
+      this.logger.log(
+        `Candidato importado leadgen_id=${leadgenId} candidatoId=${outcome.candidatoId} tenantId=${connection.tenantId} reengajado=${outcome.reengaged}`,
+      );
+      return outcome.created ? 'created' : 'skipped';
+    }
     const outcome = await this.settleCampaignLead({
       mapped,
       event,
@@ -368,10 +391,17 @@ export class MetaService {
           where: { leadgenId: event.leadgenId },
           select: { leadId: true },
         });
+        const existingRh = existing
+          ? null
+          : await this.rhIntake.candidatoIdByLeadgen(event.leadgenId);
         this.logger.log(
-          `Lead duplicado (idempotência) leadgen_id=${event.leadgenId} leadId=${existing?.leadId ?? 'n/a'}`,
+          `Lead duplicado (idempotência) leadgen_id=${event.leadgenId} leadId=${existing?.leadId ?? existingRh ?? 'n/a'}`,
         );
-        return { ok: true, duplicate: true, leadId: existing?.leadId };
+        return {
+          ok: true,
+          duplicate: true,
+          leadId: existing?.leadId ?? existingRh,
+        };
       }
       throw error;
     }
@@ -386,6 +416,15 @@ export class MetaService {
           `Lead duplicado (LeadMetaLink) leadgen_id=${event.leadgenId} leadId=${existingLink.leadId}`,
         );
         return { ok: true, duplicate: true, leadId: existingLink.leadId };
+      }
+      const existingRh = await this.rhIntake.candidatoIdByLeadgen(
+        event.leadgenId,
+      );
+      if (existingRh) {
+        this.logger.log(
+          `Candidato duplicado (RhCandidatoMetaLink) leadgen_id=${event.leadgenId} candidatoId=${existingRh}`,
+        );
+        return { ok: true, duplicate: true, leadId: existingRh };
       }
 
       const dummy = this.isDummyEvent(event);
@@ -407,10 +446,6 @@ export class MetaService {
           })
         : mapMetaLeadFields(metaLead.field_data ?? []);
 
-      this.logger.log(
-        `Criando lead no CRM leadgen_id=${event.leadgenId} tenantId=${connection.tenantId} campos=${metaFieldKeys(metaLead.field_data ?? [])} telefone=${mapped.telefone ?? 'vazio'} email=${mapped.email ?? 'vazio'}`,
-      );
-
       const attribution = dummy
         ? null
         : this.withFormName(
@@ -421,11 +456,38 @@ export class MetaService {
             }),
             null,
           );
+      const formId = event.formId ?? metaLead.form_id ?? null;
+      if (!dummy && (await this.rhIntake.isRhForm(connection.tenantId, formId))) {
+        const outcome = await this.rhIntake.settle({
+          tenantId: connection.tenantId,
+          pageId: event.pageId,
+          leadgenId: event.leadgenId,
+          mapped,
+          fields: metaLead.field_data ?? [],
+          attribution: {
+            campaignId: attribution?.campaignId ?? event.campaignId ?? null,
+            campaignName: attribution?.campaignName ?? null,
+            formId,
+            formName: attribution?.formName ?? null,
+          },
+        });
+        this.logger.log(
+          `Candidato de campanha leadgen_id=${event.leadgenId} candidatoId=${outcome.candidatoId} tenantId=${connection.tenantId} criado=${outcome.created} reengajado=${outcome.reengaged}`,
+        );
+        return {
+          ok: true,
+          leadId: outcome.candidatoId,
+          duplicate: outcome.duplicate,
+        };
+      }
+      this.logger.log(
+        `Criando lead no CRM leadgen_id=${event.leadgenId} tenantId=${connection.tenantId} campos=${metaFieldKeys(metaLead.field_data ?? [])} telefone=${mapped.telefone ?? 'vazio'} email=${mapped.email ?? 'vazio'}`,
+      );
       const outcome = await this.settleCampaignLead({
         mapped,
         event: {
           ...event,
-          formId: event.formId ?? metaLead.form_id ?? null,
+          formId,
           adId: event.adId ?? metaLead.ad_id ?? null,
         },
         metaLead,

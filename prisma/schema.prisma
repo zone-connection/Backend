@@ -240,6 +240,7 @@ model Tenant {
   metas             Meta[]
   metaRecorrencias  MetaRecorrencia[]
   metaConnections   TenantMetaConnection[]
+  metaRhForms       TenantMetaRhForm[]
   metaOAuthPending  TenantMetaOAuthPending[]
   ozapConnections   TenantOzapConnection[]
   whatsappConnections WhatsappConnection[]
@@ -338,6 +339,23 @@ model TenantMetaConnection {
 
   @@index([tenantId])
   @@map("tenant_meta_connections")
+}
+
+/// Formulário Lead Ads cujo preenchimento entra no Recrutamento do RH.
+model TenantMetaRhForm {
+  id       String @id @default(uuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pageId   String
+  formId   String
+  formName String @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, formId])
+  @@index([tenantId, pageId])
+  @@map("tenant_meta_rh_forms")
 }
 
 /// Token de usuário Meta entre o callback OAuth e a escolha da Página.
@@ -5365,6 +5383,11 @@ model RhCandidato {
   creci       String?
   experiencia String   @default("")
   observacoes String   @default("")
+  /// Origem da entrada: vazio no cadastro manual, Meta quando veio de campanha.
+  origem       String  @default("")
+  campanhaNome String  @default("")
+  formId       String?
+  formNome     String  @default("")
   entradaEm   DateTime @default(now())
   etapa       RhEtapa  @default(novo)
   responsavelId String?
@@ -5380,12 +5403,31 @@ model RhCandidato {
   treinamentos RhTreinamento[]
   documentos  RhDocumento[]
   agendamentos Agendamento[]
+  metaLinks   RhCandidatoMetaLink[]
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@index([tenantId, etapa])
   @@index([tenantId, entradaEm])
+  @@index([formId])
   @@map("rh_candidatos")
+}
+
+/// Inscrição de campanha Meta ligada a um candidato de RH.
+model RhCandidatoMetaLink {
+  id           String      @id @default(uuid())
+  candidatoId  String
+  candidato    RhCandidato @relation(fields: [candidatoId], references: [id], onDelete: Cascade)
+  leadgenId    String      @unique
+  pageId       String
+  formId       String?
+  formName     String?
+  campaignId   String?
+  campaignName String?
+  createdAt    DateTime    @default(now())
+
+  @@index([candidatoId])
+  @@map("rh_candidato_meta_links")
 }
 
 model RhCandidatoHistorico {
