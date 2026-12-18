@@ -1345,6 +1345,7 @@ model Construtora {
   cor                 String?
   contato             String?
   endereco            String?
+  cep                 String?
   viabilizadorNome    String?
   viabilizadorContato String?
   /// CCA cadastrado em Configurações (label do catálogo).

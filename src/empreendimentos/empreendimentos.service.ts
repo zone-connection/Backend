@@ -25,6 +25,7 @@ import {
 } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
 import {
+  aplicarValorM2NaVitrine,
   catalogoFromTipologias,
   normalizeEmpreendimentoVitrine,
 } from "./empreendimento-vitrine";
@@ -313,7 +314,11 @@ export class EmpreendimentosService {
     },
   ) {
     const stored = resolveEmpreendimentoImages(item);
-    const vitrine = normalizeEmpreendimentoVitrine(item.vitrine);
+    const vitrine = aplicarValorM2NaVitrine(
+      normalizeEmpreendimentoVitrine(item.vitrine),
+      item.valorReferencia,
+      item.areaM2,
+    );
     return {
       kind: "empreendimento" as const,
       id: item.id,
@@ -359,7 +364,11 @@ export class EmpreendimentosService {
   ) {
     const stored = resolveEmpreendimentoImages(item);
     const imagens = stored.slice(0, EMPREENDIMENTO_MAX_IMAGES).map((image) => image.largeUrl || image.url);
-    const vitrine = normalizeEmpreendimentoVitrine(item.vitrine);
+    const vitrine = aplicarValorM2NaVitrine(
+      normalizeEmpreendimentoVitrine(item.vitrine),
+      item.valorReferencia,
+      item.areaM2,
+    );
     const valor =
       item.valorReferencia ??
       vitrine?.tipologias
@@ -467,8 +476,15 @@ export class EmpreendimentosService {
       dto.localidadeId,
     );
     const key = this.slugify(dto.nome);
-    const vitrine = normalizeEmpreendimentoVitrine(dto.vitrine);
-    const catalogo = catalogoFromTipologias(vitrine?.tipologias ?? []);
+    const vitrineNormalizada = normalizeEmpreendimentoVitrine(dto.vitrine);
+    const catalogo = catalogoFromTipologias(vitrineNormalizada?.tipologias ?? []);
+    const valorReferencia = dto.valorReferencia ?? catalogo.valorReferencia;
+    const areaM2 = dto.areaM2 ?? catalogo.areaM2;
+    const vitrine = aplicarValorM2NaVitrine(
+      vitrineNormalizada,
+      valorReferencia,
+      areaM2,
+    );
     const created = await this.prisma.empreendimento.create({
       data: {
         tenantId,
@@ -491,11 +507,11 @@ export class EmpreendimentosService {
         quartos: dto.quartos ?? catalogo.quartos,
         banheiros: dto.banheiros ?? catalogo.banheiros,
         vagas: dto.vagas ?? catalogo.vagas,
-        valorReferencia: dto.valorReferencia ?? catalogo.valorReferencia,
+        valorReferencia,
         iptu: dto.iptu ?? null,
         valorCondominio: dto.valorCondominio ?? null,
         rendaAPartirDe: dto.rendaAPartirDe ?? null,
-        areaM2: dto.areaM2 ?? catalogo.areaM2,
+        areaM2,
         externalUrl: dto.externalUrl?.trim() || null,
         imagemUrl: null,
         imagens: [],
@@ -530,12 +546,34 @@ export class EmpreendimentosService {
     const shouldRematch = MATCHING_FIELDS.some(
       (field) => dto[field] !== undefined,
     );
-    const vitrine =
+    const vitrineNormalizada =
       dto.vitrine !== undefined
         ? normalizeEmpreendimentoVitrine(dto.vitrine)
         : undefined;
-    const catalogo = catalogoFromTipologias(vitrine?.tipologias ?? []);
-    const aplicarCatalogo = (vitrine?.tipologias.length ?? 0) > 0;
+    const catalogo = catalogoFromTipologias(vitrineNormalizada?.tipologias ?? []);
+    const aplicarCatalogo = (vitrineNormalizada?.tipologias.length ?? 0) > 0;
+    const valorReferencia =
+      dto.valorReferencia !== undefined
+        ? dto.valorReferencia
+        : aplicarCatalogo
+          ? catalogo.valorReferencia
+          : row.valorReferencia;
+    const areaM2 =
+      dto.areaM2 !== undefined
+        ? dto.areaM2
+        : aplicarCatalogo
+          ? catalogo.areaM2
+          : row.areaM2;
+    const vitrine =
+      vitrineNormalizada !== undefined
+        ? aplicarValorM2NaVitrine(vitrineNormalizada, valorReferencia, areaM2)
+        : dto.valorReferencia !== undefined || dto.areaM2 !== undefined
+          ? aplicarValorM2NaVitrine(
+              normalizeEmpreendimentoVitrine(row.vitrine),
+              valorReferencia,
+              areaM2,
+            )
+          : undefined;
     const updated = await this.prisma.empreendimento.update({
       where: { id },
       data: {
@@ -816,7 +854,11 @@ export class EmpreendimentosService {
     return {
       ...rest,
       imovelId: imovel?.id ?? null,
-      vitrine: normalizeEmpreendimentoVitrine(vitrine),
+      vitrine: aplicarValorM2NaVitrine(
+        normalizeEmpreendimentoVitrine(vitrine),
+        item.valorReferencia,
+        item.areaM2,
+      ),
       previsaoEntrega: previsaoEntrega
         ? previsaoEntrega.toISOString().slice(0, 10)
         : null,

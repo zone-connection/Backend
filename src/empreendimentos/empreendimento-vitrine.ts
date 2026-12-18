@@ -1,3 +1,5 @@
+import { calcularValorM2 } from '../common/utils/valor-m2';
+
 export type EmpreendimentoTipologia = {
   nome: string;
   areaM2: number | null;
@@ -124,7 +126,10 @@ function cleanTipologias(value: unknown): EmpreendimentoTipologia[] {
       banheiros: cleanNum(row.banheiros) != null ? Math.round(cleanNum(row.banheiros)!) : null,
       vagas: cleanNum(row.vagas) != null ? Math.round(cleanNum(row.vagas)!) : null,
       valor: cleanNum(row.valor) != null ? Math.round(cleanNum(row.valor)!) : null,
-      valorM2: cleanNum(row.valorM2) != null ? Math.round(cleanNum(row.valorM2)!) : null,
+      valorM2: calcularValorM2(
+        cleanNum(row.valor) != null ? Math.round(cleanNum(row.valor)!) : null,
+        cleanNum(row.areaM2),
+      ),
       pavimento: cleanText(row.pavimento, 40),
       plantaUrl: cleanUrl(row.plantaUrl),
     };
@@ -192,7 +197,7 @@ export function normalizeEmpreendimentoVitrine(
     suites: cleanNum(data.suites) != null ? Math.round(cleanNum(data.suites)!) : null,
     areaMax: cleanNum(data.areaMax),
     valorMax: cleanNum(data.valorMax) != null ? Math.round(cleanNum(data.valorMax)!) : null,
-    valorM2: cleanNum(data.valorM2),
+    valorM2: null,
     latitude: cleanNum(data.latitude),
     longitude: cleanNum(data.longitude),
     atualizadoEm: cleanText(data.atualizadoEm, 40),
@@ -295,7 +300,7 @@ function applyTipologiasToVitrine(vitrine: EmpreendimentoVitrine) {
   if (catalogo.areaMax != null) vitrine.areaMax = catalogo.areaMax;
   if (catalogo.valorMax != null) vitrine.valorMax = catalogo.valorMax;
   const valoresM2 = numbersOf(vitrine.tipologias, (row) => row.valorM2);
-  if (valoresM2.length) vitrine.valorM2 = Math.min(...valoresM2);
+  vitrine.valorM2 = valoresM2.length ? Math.min(...valoresM2) : null;
   const plantasTipologia = vitrine.tipologias
     .map((row) => row.plantaUrl)
     .filter((url): url is string => Boolean(url));
@@ -306,6 +311,23 @@ function applyTipologiasToVitrine(vitrine: EmpreendimentoVitrine) {
       ...vitrine.plantas.filter((url) => !seen.has(url)),
     ].slice(0, 40);
   }
+}
+
+export function aplicarValorM2NaVitrine(
+  vitrine: EmpreendimentoVitrine | null,
+  valorReferencia: number | null | undefined,
+  areaM2: number | null | undefined,
+): EmpreendimentoVitrine | null {
+  if (!vitrine) return null;
+  vitrine.tipologias = vitrine.tipologias.map((row) => ({
+    ...row,
+    valorM2: calcularValorM2(row.valor ?? valorReferencia ?? null, row.areaM2),
+  }));
+  const valoresM2 = numbersOf(vitrine.tipologias, (row) => row.valorM2);
+  vitrine.valorM2 = valoresM2.length
+    ? Math.min(...valoresM2)
+    : calcularValorM2(valorReferencia, areaM2);
+  return vitrine;
 }
 
 export function emptyEmpreendimentoVitrine(): EmpreendimentoVitrine {

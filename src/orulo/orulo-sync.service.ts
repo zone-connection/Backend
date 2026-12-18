@@ -11,6 +11,7 @@ import { nextConstrutoraCodigo } from '../common/utils/construtora-codigo';
 import { serializeStoredImages, type StoredImage } from '../media/stored-image';
 import {
   catalogoFromTipologias,
+  aplicarValorM2NaVitrine,
   normalizeEmpreendimentoVitrine,
 } from '../empreendimentos/empreendimento-vitrine';
 import { OruloApiClient, OruloApiError } from './orulo-api.client';
@@ -368,6 +369,13 @@ export class OruloSyncService implements OnModuleInit {
     });
 
     const catalogo = catalogoFromTipologias(vitrine?.tipologias ?? []);
+    const valorReferencia = catalogo.valorReferencia ?? mapped.valorReferencia;
+    const areaM2 = catalogo.areaM2 ?? mapped.areaM2;
+    const vitrineComM2 = aplicarValorM2NaVitrine(
+      vitrine,
+      valorReferencia,
+      areaM2,
+    );
     const data = {
       nome: mapped.nome,
       cidade: mapped.cidade,
@@ -378,10 +386,13 @@ export class OruloSyncService implements OnModuleInit {
       quartos: catalogo.quartos ?? mapped.quartos,
       banheiros: catalogo.banheiros ?? mapped.banheiros,
       vagas: catalogo.vagas ?? mapped.vagas,
-      valorReferencia: catalogo.valorReferencia ?? mapped.valorReferencia,
-      areaM2: catalogo.areaM2 ?? mapped.areaM2,
+      valorReferencia,
+      areaM2,
       observacao: mapped.observacao,
-      vitrine: vitrine === null ? Prisma.JsonNull : (vitrine as Prisma.InputJsonValue),
+      vitrine:
+        vitrineComM2 === null
+          ? Prisma.JsonNull
+          : (vitrineComM2 as Prisma.InputJsonValue),
       externalUrl: mapped.externalUrl,
       construtoraId,
       localidadeId,

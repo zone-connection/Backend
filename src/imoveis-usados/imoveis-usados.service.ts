@@ -25,6 +25,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { FunilResolverService } from '../funis/funil-resolver.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
+import { calcularValorM2, metragemDoImovel } from '../common/utils/valor-m2';
 import {
   pickFirstActiveEtapa,
   moneyEqual,
@@ -1000,6 +1001,13 @@ export class ImoveisUsadosService {
       area: toMoneyNumber(item.area as never),
       areaConstruida: toMoneyNumber(item.areaConstruida as never),
       titulo: imovelTitulo(item),
+      valorM2: calcularValorM2(
+        toMoneyNumber(item.valor as never),
+        metragemDoImovel(
+          toMoneyNumber(item.area as never),
+          toMoneyNumber(item.areaConstruida as never),
+        ),
+      ),
     };
   }
 

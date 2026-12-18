@@ -451,6 +451,20 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
       err instanceof Error ? err.stack : err,
     );
   }
+  try {
+    await ensureConstrutoraCepSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o CEP das construtoras.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+}
+
+export async function ensureConstrutoraCepSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "construtoras" ADD COLUMN IF NOT EXISTS "cep" TEXT`,
+  );
 }
 
 export async function ensureIntegracaoChamadaSchema(prisma: PrismaService) {

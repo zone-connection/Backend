@@ -22,6 +22,7 @@ import { MediaService } from '../media/media.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
+import { calcularValorM2, metragemDoImovel } from '../common/utils/valor-m2';
 import {
   CAPTACAO_IMOVEL_TIPO_LABEL,
   CAPTACAO_MOTIVOS_PERDA,
@@ -1206,6 +1207,15 @@ export class CaptacaoService {
         item.valor != null
           ? toMoneyNumber(item.valor as never)
           : toMoneyNumber(ultima?.valorPretendido as never),
+      valorM2: calcularValorM2(
+        item.valor != null
+          ? toMoneyNumber(item.valor as never)
+          : toMoneyNumber(ultima?.valorPretendido as never),
+        metragemDoImovel(
+          toMoneyNumber(item.area as never),
+          toMoneyNumber(item.areaConstruida as never),
+        ),
+      ),
       iptu: toMoneyNumber(item.iptu as never),
       valorCondominio: toMoneyNumber(item.valorCondominio as never),
       captacao: ultima

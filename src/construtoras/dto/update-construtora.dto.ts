@@ -38,6 +38,11 @@ export class UpdateConstrutoraDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(9)
+  cep?: string | null;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(120)
   viabilizadorNome?: string | null;
 
