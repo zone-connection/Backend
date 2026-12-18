@@ -381,13 +381,8 @@ export class TenantDemoDataService {
       tenantId,
       userIdByKey,
     );
-    const parceiros = await this.seedCorretoresParceiros(
-      tenantId,
-      tenant.slug,
-      userIdByKey,
-    );
-    counts.corretoresParceiros = parceiros.corretores;
-    counts.parcerias = parceiros.parcerias;
+    counts.corretoresParceiros = 0;
+    counts.parcerias = 0;
     counts.presencas = await this.seedPresencas(tenantId, userIdByKey);
     counts.tarefas = await this.seedTarefas(tenantId, {
       leadIdByKey,

@@ -23,8 +23,7 @@ describe('permissões por usuário', () => {
   it('captação, imóveis usados e locação ficam desligados por padrão (fundação)', () => {
     assert.equal(defaultsFromRole(Role.admin).modules.captacao, false);
     assert.equal(defaultsFromRole(Role.admin).modules.imoveisUsados, false);
-    assert.equal(defaultsFromRole(Role.admin).modules.locacao, false);
-    assert.equal(defaultsFromRole(Role.admin).modules.parcerias, true);
+    assert.equal(defaultsFromRole(Role.admin).modules.parcerias, undefined);
     assert.equal(hasUserModule(Role.corretor, null, 'imoveisUsados'), false);
     assert.equal(
       hasUserModule(

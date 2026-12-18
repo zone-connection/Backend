@@ -20,7 +20,6 @@ import { GoogleCalendarModule } from './google-calendar/google-calendar.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { CaptacaoModule } from './captacao/captacao.module';
 import { PortalProprietarioModule } from './portal-proprietario/portal-proprietario.module';
-import { ParceriasModule } from './parcerias/parcerias.module';
 import { TarefasModule } from './tarefas/tarefas.module';
 import { LembretesModule } from './lembretes/lembretes.module';
 import { ArquivosModule } from './arquivos/arquivos.module';
@@ -108,7 +107,6 @@ import { EvolutionModule } from './evolution/evolution.module';
     TenantsModule,
     CaptacaoModule,
     PortalProprietarioModule,
-    ParceriasModule,
     TarefasModule,
     LembretesModule,
     ArquivosModule,

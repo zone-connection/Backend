@@ -37,6 +37,12 @@ describe('operações do tenant', () => {
     const again = mergeOperationModules(stored, { captacao: true });
     assert.equal(again.captacao, true);
     assert.equal(again.funil, true);
+    const blocked = mergeOperationModules(
+      { locacao: true, parcerias: true },
+      { locacao: true, parcerias: true },
+    );
+    assert.equal(blocked.locacao, false);
+    assert.equal(blocked.parcerias, false);
   });
 
   it('mapeia APIs futuras para a operação', () => {

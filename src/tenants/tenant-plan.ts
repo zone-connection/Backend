@@ -109,9 +109,7 @@ export function muralChavesTemOperacao(
   modules: Record<string, boolean> | null | undefined,
 ): boolean {
   return (
-    modules?.captacao === true ||
-    modules?.imoveisUsados === true ||
-    modules?.locacao === true
+    modules?.captacao === true || modules?.imoveisUsados === true
   );
 }
 
