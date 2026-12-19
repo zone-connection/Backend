@@ -407,6 +407,8 @@ export class CrmComercialService {
             estado: item.company.estado,
             potencial: item.company.potencial,
             contatoPrincipal: item.company.contatos[0]?.nome ?? '',
+            telefone: item.company.contatos[0]?.telefone ?? '',
+            whatsapp: item.company.contatos[0]?.whatsapp ?? '',
             responsavel: item.responsavel,
             ultimoContatoEm: item.ultimoContatoEm,
             proximaAtividade: nextByCompany.get(item.companyId) ?? null,
