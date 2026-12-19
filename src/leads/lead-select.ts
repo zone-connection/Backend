@@ -17,6 +17,8 @@ export const leadSelect = {
   renda: true,
   tipoRenda: true,
   estadoCivil: true,
+  temConjuge: true,
+  conjuge: true,
   cpf: true,
   rg: true,
   endereco: true,

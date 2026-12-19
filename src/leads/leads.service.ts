@@ -55,6 +55,7 @@ import {
   DistribuirCorretoresDto,
   DistribuirEquipesDto,
 } from './dto/distribuir-leads.dto';
+import { sanitizeConjuge } from './lead-conjuge';
 import { sanitizeProspeccao } from './lead-prospeccao';
 import { LeadNotifyService } from '../lead-notify/lead-notify.service';
 import { LeadFilaService } from './lead-fila.service';
@@ -1844,6 +1845,10 @@ export class LeadsService {
                   ? null
                   : dto.estadoCivil.trim() || null,
             }
+          : {}),
+        ...(dto.temConjuge !== undefined ? { temConjuge: dto.temConjuge } : {}),
+        ...(dto.conjuge !== undefined
+          ? { conjuge: sanitizeConjuge(dto.conjuge) }
           : {}),
         ...(dto.cpf !== undefined
           ? { cpf: dto.cpf === null ? null : dto.cpf.trim() || null }

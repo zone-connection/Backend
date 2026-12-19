@@ -2,6 +2,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEmail,
   IsIn,
@@ -17,6 +18,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { LEAD_CATEGORIAS, LEAD_INTERESSES, LEAD_PRIORIDADES } from '../lead.constants';
+import { LeadConjugeDto } from './lead-conjuge.dto';
 import { LeadProspeccaoDto } from './lead-prospeccao.dto';
 
 /** Atualização de lead: todos os campos opcionais. */
@@ -102,6 +104,16 @@ export class UpdateLeadDto {
   @IsString()
   @MaxLength(40)
   estadoCivil?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  temConjuge?: boolean;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @ValidateNested()
+  @Type(() => LeadConjugeDto)
+  conjuge?: LeadConjugeDto | null;
 
   @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== undefined)

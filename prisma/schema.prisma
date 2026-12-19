@@ -781,6 +781,10 @@ model Lead {
   tipoRenda  String?
   /// Estado civil informado pelo cliente (opcional).
   estadoCivil String?
+  /// Cônjuge ativo como segundo proponente na ficha.
+  temConjuge Boolean @default(false)
+  /// Dados do cônjuge / proponente 2. Permanecem salvos se o cônjuge for desativado.
+  conjuge Json?
   /// Dados extras para contrato (todos opcionais).
   cpf      String?
   rg       String?
