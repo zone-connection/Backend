@@ -13,6 +13,9 @@ import { normalizeCor } from "../common/utils/cor";
 import { prismaTableOrderBy } from "../common/utils/table-sort";
 import { AuthenticatedUser } from "../common/types/authenticated-user";
 import { requireTenantId } from "../common/utils/tenant";
+import { parseUserCodigo } from "../common/utils/user-codigo";
+import { parseConstrutoraCodigo } from "../common/utils/construtora-codigo";
+import { ImportarImoveisDto } from "./dto/importar-imoveis.dto";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   BadRequestException,
@@ -22,6 +25,7 @@ import {
 } from "@nestjs/common";
 import { Prisma, Role } from "@prisma/client";
 import {
+  aplicarValorM2NaVitrine,
   catalogoFromTipologias,
   normalizeEmpreendimentoVitrine,
 } from "./empreendimento-vitrine";
@@ -29,6 +33,10 @@ import {
   CAPTACAO_IMOVEL_TIPO_LABEL,
   imovelTitulo,
 } from "../captacao/captacao.constants";
+import {
+  escolherCorretorPublico,
+  type CorretorPublico,
+} from "./corretor-publico";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -61,10 +69,13 @@ const empreendimentoSelect = {
   nome: true,
   cor: true,
   construtoraId: true,
+  corretorId: true,
   localidadeId: true,
   cidade: true,
   endereco: true,
   tipo: true,
+  categoriaSiteId: true,
+  categoriaSite: { select: { id: true, nome: true, slug: true, icone: true } },
   status: true,
   previsaoEntrega: true,
   tags: true,
@@ -74,6 +85,8 @@ const empreendimentoSelect = {
   banheiros: true,
   vagas: true,
   valorReferencia: true,
+  iptu: true,
+  valorCondominio: true,
   rendaAPartirDe: true,
   areaM2: true,
   externalUrl: true,
@@ -87,7 +100,8 @@ const empreendimentoSelect = {
   oruloSyncedAt: true,
   createdAt: true,
   updatedAt: true,
-  construtora: { select: { id: true, nome: true, cor: true } },
+  construtora: { select: { id: true, nome: true, cor: true, codigo: true } },
+  corretor: { select: { id: true, name: true, codigo: true } },
   localidade: { select: { id: true, nome: true } },
   imovel: { select: { id: true } },
 } as const;
@@ -136,7 +150,7 @@ export class EmpreendimentosService {
   }
 
   /** Ficha pública para compartilhar (sem dados internos do CRM). */
-  async findPublic(id: string) {
+  async findPublic(id: string, compartilhador: CorretorPublico | null = null) {
     if (!UUID_RE.test(id)) {
       throw new NotFoundException("Empreendimento não encontrado.");
     }
@@ -154,7 +168,7 @@ export class EmpreendimentosService {
       orderBy: { updatedAt: "desc" },
     });
     return {
-      ...this.presentPublic(item),
+      ...this.presentPublic(item, compartilhador),
       imoveis: vinculados.map((row) =>
         this.presentPublicImovel(row, item.tenant.slug),
       ),
@@ -162,6 +176,35 @@ export class EmpreendimentosService {
   }
 
   async findPublicBySlug(tenantSlug: string, slug: string) {
+    const hit = await this.findPublicHit(tenantSlug, slug);
+    return this.findPublic(hit.id);
+  }
+
+  async findPublicByCorretor(
+    tenantSlug: string,
+    corretorSlug: string,
+    slug: string,
+  ) {
+    const hit = await this.findPublicHit(tenantSlug, slug);
+    const users = await this.prisma.user.findMany({
+      where: { tenantId: hit.tenantId, status: "ativo" },
+      select: {
+        name: true,
+        codigo: true,
+        email: true,
+        phone: true,
+        whatsapp: true,
+        creci: true,
+      },
+    });
+    const compartilhador = escolherCorretorPublico(users, corretorSlug);
+    if (!compartilhador) {
+      throw new NotFoundException("Empreendimento não encontrado.");
+    }
+    return this.findPublic(hit.id, compartilhador);
+  }
+
+  private async findPublicHit(tenantSlug: string, slug: string) {
     const tenant = await this.prisma.tenant.findFirst({
       where: { slug: tenantSlug },
       select: { id: true },
@@ -174,7 +217,7 @@ export class EmpreendimentosService {
     });
     const hit = rows.find((row) => slugifyPublico(row.nome) === slug);
     if (!hit) throw new NotFoundException("Empreendimento não encontrado.");
-    return this.findPublic(hit.id);
+    return { id: hit.id, tenantId: tenant.id };
   }
 
   async listPublicCatalog(tenantSlug: string) {
@@ -198,6 +241,7 @@ export class EmpreendimentosService {
     return {
       tenantSlug: tenant.slug,
       imobiliaria: tenant.name,
+      categorias: await this.listCategoriasPublicas(tenant.id),
       empreendimentos: empreendimentos
         .filter((row) => !row.externalKey.startsWith("captacao-imovel-"))
         .map((row) => this.presentPublicCard(row)),
@@ -259,6 +303,7 @@ export class EmpreendimentosService {
           status: true,
           tipo: true,
           cidade: true,
+          categoriaSite: { select: { slug: true, nome: true } },
         },
       },
       vendaUsado: {
@@ -300,9 +345,14 @@ export class EmpreendimentosService {
         primaryColor: string | null;
       };
     },
+    compartilhador: CorretorPublico | null = null,
   ) {
     const stored = resolveEmpreendimentoImages(item);
-    const vitrine = normalizeEmpreendimentoVitrine(item.vitrine);
+    const vitrine = aplicarValorM2NaVitrine(
+      normalizeEmpreendimentoVitrine(item.vitrine),
+      item.valorReferencia,
+      item.areaM2,
+    );
     return {
       kind: "empreendimento" as const,
       id: item.id,
@@ -322,7 +372,9 @@ export class EmpreendimentosService {
       valor: item.valorReferencia,
       areaM2: item.areaM2,
       badge: item.status?.trim() || "Empreendimento",
-      imagens: stored.slice(0, 15).map((image) => image.largeUrl || image.url),
+      categoriaSlug: item.categoriaSite?.slug ?? null,
+      categoriaNome: item.categoriaSite?.nome ?? null,
+      imagens: stored.slice(0, EMPREENDIMENTO_MAX_IMAGES).map((image) => image.largeUrl || image.url),
       localidade: item.localidade?.nome ?? null,
       construtora: item.construtora?.nome ?? null,
       vitrine,
@@ -336,6 +388,7 @@ export class EmpreendimentosService {
       imobiliariaCidade: item.tenant.cidade || null,
       creci: item.tenant.creci || null,
       cor: item.tenant.primaryColor || item.cor,
+      compartilhador,
     };
   }
 
@@ -345,8 +398,12 @@ export class EmpreendimentosService {
     },
   ) {
     const stored = resolveEmpreendimentoImages(item);
-    const imagens = stored.slice(0, 15).map((image) => image.largeUrl || image.url);
-    const vitrine = normalizeEmpreendimentoVitrine(item.vitrine);
+    const imagens = stored.slice(0, EMPREENDIMENTO_MAX_IMAGES).map((image) => image.largeUrl || image.url);
+    const vitrine = aplicarValorM2NaVitrine(
+      normalizeEmpreendimentoVitrine(item.vitrine),
+      item.valorReferencia,
+      item.areaM2,
+    );
     const valor =
       item.valorReferencia ??
       vitrine?.tipologias
@@ -365,6 +422,8 @@ export class EmpreendimentosService {
       tipo: item.tipo,
       status: item.status,
       badge: item.status?.trim() || "Empreendimento",
+      categoriaSlug: item.categoriaSite?.slug ?? null,
+      categoriaNome: item.categoriaSite?.nome ?? null,
       quartos: item.quartos,
       banheiros: item.banheiros,
       suites: vitrine?.suites ?? null,
@@ -407,6 +466,8 @@ export class EmpreendimentosService {
       tipo: CAPTACAO_IMOVEL_TIPO_LABEL[item.tipo] ?? item.tipo,
       status: item.vendaUsado?.status ?? item.empreendimento?.status ?? null,
       badge: item.vendaUsado ? "Usado" : "Imóvel",
+      categoriaSlug: item.empreendimento?.categoriaSite?.slug ?? null,
+      categoriaNome: item.empreendimento?.categoriaSite?.nome ?? null,
       quartos: item.quartos,
       banheiros: item.banheiros,
       suites: item.suites,
@@ -450,8 +511,15 @@ export class EmpreendimentosService {
       dto.localidadeId,
     );
     const key = this.slugify(dto.nome);
-    const vitrine = normalizeEmpreendimentoVitrine(dto.vitrine);
-    const catalogo = catalogoFromTipologias(vitrine?.tipologias ?? []);
+    const vitrineNormalizada = normalizeEmpreendimentoVitrine(dto.vitrine);
+    const catalogo = catalogoFromTipologias(vitrineNormalizada?.tipologias ?? []);
+    const valorReferencia = dto.valorReferencia ?? catalogo.valorReferencia;
+    const areaM2 = dto.areaM2 ?? catalogo.areaM2;
+    const vitrine = aplicarValorM2NaVitrine(
+      vitrineNormalizada,
+      valorReferencia,
+      areaM2,
+    );
     const created = await this.prisma.empreendimento.create({
       data: {
         tenantId,
@@ -462,6 +530,10 @@ export class EmpreendimentosService {
         cidade: dto.cidade?.trim() || localidade?.nome || null,
         endereco: dto.endereco?.trim() || null,
         tipo: dto.tipo?.trim() || null,
+        categoriaSiteId: await this.resolveCategoriaSiteId(
+          tenantId,
+          dto.categoriaSiteId,
+        ),
         status: dto.status?.trim() || null,
         previsaoEntrega: this.toDate(dto.previsaoEntrega),
         tags: this.normalizeTags(dto.tags),
@@ -470,9 +542,11 @@ export class EmpreendimentosService {
         quartos: dto.quartos ?? catalogo.quartos,
         banheiros: dto.banheiros ?? catalogo.banheiros,
         vagas: dto.vagas ?? catalogo.vagas,
-        valorReferencia: dto.valorReferencia ?? catalogo.valorReferencia,
+        valorReferencia,
+        iptu: dto.iptu ?? null,
+        valorCondominio: dto.valorCondominio ?? null,
         rendaAPartirDe: dto.rendaAPartirDe ?? null,
-        areaM2: dto.areaM2 ?? catalogo.areaM2,
+        areaM2,
         externalUrl: dto.externalUrl?.trim() || null,
         imagemUrl: null,
         imagens: [],
@@ -507,12 +581,34 @@ export class EmpreendimentosService {
     const shouldRematch = MATCHING_FIELDS.some(
       (field) => dto[field] !== undefined,
     );
-    const vitrine =
+    const vitrineNormalizada =
       dto.vitrine !== undefined
         ? normalizeEmpreendimentoVitrine(dto.vitrine)
         : undefined;
-    const catalogo = catalogoFromTipologias(vitrine?.tipologias ?? []);
-    const aplicarCatalogo = (vitrine?.tipologias.length ?? 0) > 0;
+    const catalogo = catalogoFromTipologias(vitrineNormalizada?.tipologias ?? []);
+    const aplicarCatalogo = (vitrineNormalizada?.tipologias.length ?? 0) > 0;
+    const valorReferencia =
+      dto.valorReferencia !== undefined
+        ? dto.valorReferencia
+        : aplicarCatalogo
+          ? catalogo.valorReferencia
+          : row.valorReferencia;
+    const areaM2 =
+      dto.areaM2 !== undefined
+        ? dto.areaM2
+        : aplicarCatalogo
+          ? catalogo.areaM2
+          : row.areaM2;
+    const vitrine =
+      vitrineNormalizada !== undefined
+        ? aplicarValorM2NaVitrine(vitrineNormalizada, valorReferencia, areaM2)
+        : dto.valorReferencia !== undefined || dto.areaM2 !== undefined
+          ? aplicarValorM2NaVitrine(
+              normalizeEmpreendimentoVitrine(row.vitrine),
+              valorReferencia,
+              areaM2,
+            )
+          : undefined;
     const updated = await this.prisma.empreendimento.update({
       where: { id },
       data: {
@@ -535,6 +631,14 @@ export class EmpreendimentosService {
           ? { endereco: dto.endereco?.trim() || null }
           : {}),
         ...(dto.tipo !== undefined ? { tipo: dto.tipo?.trim() || null } : {}),
+        ...(dto.categoriaSiteId !== undefined
+          ? {
+              categoriaSiteId: await this.resolveCategoriaSiteId(
+                row.tenantId,
+                dto.categoriaSiteId,
+              ),
+            }
+          : {}),
         ...(dto.status !== undefined
           ? { status: dto.status?.trim() || null }
           : {}),
@@ -565,6 +669,10 @@ export class EmpreendimentosService {
           : aplicarCatalogo
             ? { valorReferencia: catalogo.valorReferencia }
             : {}),
+        ...(dto.iptu !== undefined ? { iptu: dto.iptu } : {}),
+        ...(dto.valorCondominio !== undefined
+          ? { valorCondominio: dto.valorCondominio }
+          : {}),
         ...(dto.rendaAPartirDe !== undefined
           ? { rendaAPartirDe: dto.rendaAPartirDe }
           : {}),
@@ -781,7 +889,11 @@ export class EmpreendimentosService {
     return {
       ...rest,
       imovelId: imovel?.id ?? null,
-      vitrine: normalizeEmpreendimentoVitrine(vitrine),
+      vitrine: aplicarValorM2NaVitrine(
+        normalizeEmpreendimentoVitrine(vitrine),
+        item.valorReferencia,
+        item.areaM2,
+      ),
       previsaoEntrega: previsaoEntrega
         ? previsaoEntrega.toISOString().slice(0, 10)
         : null,
@@ -848,6 +960,77 @@ export class EmpreendimentosService {
     }
   }
 
+  async importar(dto: ImportarImoveisDto, requester: AuthenticatedUser) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const [construtoras, corretores] = await Promise.all([
+      this.prisma.construtora.findMany({
+        where: { tenantId },
+        select: { id: true, codigo: true },
+      }),
+      this.prisma.user.findMany({
+        where: { tenantId },
+        select: { id: true, codigo: true },
+      }),
+    ]);
+    const construtoraPorCodigo = new Map(
+      construtoras
+        .filter((item) => parseConstrutoraCodigo(item.codigo))
+        .map((item) => [item.codigo.toUpperCase(), item.id]),
+    );
+    const corretorPorCodigo = new Map(
+      corretores
+        .filter((item) => parseUserCodigo(item.codigo))
+        .map((item) => [item.codigo.toUpperCase(), item.id]),
+    );
+
+    const criados: string[] = [];
+    const erros: Array<{ linha: number; mensagem: string }> = [];
+    for (const [index, linha] of dto.itens.entries()) {
+      const numero = index + 2;
+      const nome = linha.nome.trim();
+      const codigoConstrutora = linha.construtora.trim().toUpperCase();
+      const codigoCorretor = linha.corretor.trim().toUpperCase();
+      const construtoraId = construtoraPorCodigo.get(codigoConstrutora);
+      const corretorId = corretorPorCodigo.get(codigoCorretor);
+      if (!nome) {
+        erros.push({ linha: numero, mensagem: "Informe o nome do imóvel." });
+        continue;
+      }
+      if (!parseConstrutoraCodigo(codigoConstrutora) || !construtoraId) {
+        erros.push({
+          linha: numero,
+          mensagem: `Construtora ${codigoConstrutora || "vazia"} não encontrada. Use o identificador CST.`,
+        });
+        continue;
+      }
+      if (!parseUserCodigo(codigoCorretor) || !corretorId) {
+        erros.push({
+          linha: numero,
+          mensagem: `Corretor ${codigoCorretor || "vazio"} não encontrado. Use o identificador USR.`,
+        });
+        continue;
+      }
+      const created = await this.prisma.empreendimento.create({
+        data: {
+          tenantId,
+          nome,
+          construtoraId,
+          corretorId,
+          cidade: linha.cidade?.trim() || null,
+          endereco: linha.endereco?.trim() || null,
+          tipo: linha.tipo?.trim() || null,
+          externalKey: `planilha-${this.slugify(nome) || "imovel"}-${Date.now()}-${index}`,
+          ativo: true,
+          visivelNoSite: true,
+        },
+        select: { id: true },
+      });
+      criados.push(created.id);
+    }
+    return { criados: criados.length, erros };
+  }
+
   private assertCanManage(requester: AuthenticatedUser) {
     if (
       requester.role !== Role.admin &&
@@ -873,6 +1056,151 @@ export class EmpreendimentosService {
         "Apenas administradores, gerentes, analistas e treinees podem cadastrar empreendimentos.",
       );
     }
+  }
+
+  private async resolveCategoriaSiteId(
+    tenantId: string,
+    categoriaSiteId: string | null | undefined,
+  ) {
+    if (!categoriaSiteId) return null;
+    const categoria = await this.prisma.categoriaSite.findFirst({
+      where: { id: categoriaSiteId, tenantId, ativo: true },
+      select: { id: true },
+    });
+    if (!categoria) throw new NotFoundException("Categoria não encontrada.");
+    return categoria.id;
+  }
+
+  async listCategorias(requester: AuthenticatedUser) {
+    const tenantId = requireTenantId(requester);
+    return this.prisma.categoriaSite.findMany({
+      where: { tenantId },
+      orderBy: [{ sortOrder: "asc" }, { nome: "asc" }],
+    });
+  }
+
+  private async listCategoriasPublicas(tenantId: string) {
+    const rows = await this.prisma.categoriaSite.findMany({
+      where: { tenantId, ativo: true },
+      orderBy: [{ sortOrder: "asc" }, { nome: "asc" }],
+      select: {
+        id: true,
+        nome: true,
+        slug: true,
+        descricao: true,
+        icone: true,
+        capaUrl: true,
+      },
+    });
+    return rows;
+  }
+
+  async createCategoria(
+    body: { nome: string; descricao?: string; icone?: string },
+    requester: AuthenticatedUser,
+  ) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const nome = body.nome.trim();
+    if (nome.length < 2) throw new BadRequestException("Informe o nome da categoria.");
+    const slug = await this.uniqueCategoriaSlug(tenantId, this.slugify(nome) || "categoria");
+    const count = await this.prisma.categoriaSite.count({ where: { tenantId } });
+    return this.prisma.categoriaSite.create({
+      data: {
+        tenantId,
+        nome,
+        slug,
+        descricao: body.descricao?.trim() ?? "",
+        icone: this.normalizeIcone(body.icone),
+        sortOrder: count,
+      },
+    });
+  }
+
+  async updateCategoria(
+    id: string,
+    body: { nome?: string; descricao?: string; icone?: string; ativo?: boolean },
+    requester: AuthenticatedUser,
+  ) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const current = await this.prisma.categoriaSite.findFirst({
+      where: { id, tenantId },
+    });
+    if (!current) throw new NotFoundException("Categoria não encontrada.");
+    const nome = body.nome?.trim();
+    return this.prisma.categoriaSite.update({
+      where: { id },
+      data: {
+        ...(nome ? { nome, slug: await this.uniqueCategoriaSlug(tenantId, this.slugify(nome) || current.slug, id) } : {}),
+        ...(body.descricao !== undefined ? { descricao: body.descricao.trim() } : {}),
+        ...(body.icone !== undefined ? { icone: this.normalizeIcone(body.icone) } : {}),
+        ...(body.ativo !== undefined ? { ativo: body.ativo } : {}),
+      },
+    });
+  }
+
+  async removeCategoria(id: string, requester: AuthenticatedUser) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const current = await this.prisma.categoriaSite.findFirst({
+      where: { id, tenantId },
+      select: { id: true, capaPublicId: true },
+    });
+    if (!current) throw new NotFoundException("Categoria não encontrada.");
+    if (current.capaPublicId) {
+      await this.media.destroy(current.capaPublicId).catch(() => undefined);
+    }
+    await this.prisma.categoriaSite.delete({ where: { id } });
+    return { ok: true };
+  }
+
+  async uploadCapaCategoria(
+    id: string,
+    rawFile: Express.Multer.File | undefined,
+    requester: AuthenticatedUser,
+  ) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const current = await this.prisma.categoriaSite.findFirst({
+      where: { id, tenantId },
+    });
+    if (!current) throw new NotFoundException("Categoria não encontrada.");
+    const file = this.media.requireFile(rawFile);
+    const uploaded = await this.media.uploadImage({
+      buffer: file.buffer,
+      mimetype: file.mimetype,
+      folder: this.media.folder(tenantId, "categorias-site", id),
+      maxWidth: 1600,
+      maxHeight: 1000,
+    });
+    if (current.capaPublicId) {
+      await this.media.destroy(current.capaPublicId).catch(() => undefined);
+    }
+    return this.prisma.categoriaSite.update({
+      where: { id },
+      data: { capaUrl: uploaded.url, capaPublicId: uploaded.publicId },
+    });
+  }
+
+  private normalizeIcone(value: string | undefined) {
+    const icones = ["home", "trending", "gavel", "building", "key", "map", "bed", "sun"];
+    return value && icones.includes(value) ? value : "home";
+  }
+
+  private async uniqueCategoriaSlug(tenantId: string, base: string, ignoreId?: string) {
+    let slug = base || "categoria";
+    let n = 2;
+    while (
+      await this.prisma.categoriaSite.findFirst({
+        where: { tenantId, slug, ...(ignoreId ? { NOT: { id: ignoreId } } : {}) },
+        select: { id: true },
+      })
+    ) {
+      slug = `${base}-${n}`;
+      n += 1;
+    }
+    return slug;
   }
 
   private slugify(value: string): string {

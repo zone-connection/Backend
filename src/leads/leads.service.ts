@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -13,6 +14,7 @@ import {
   FunilTipo,
   Prisma,
   Role,
+  TenantPlano,
   TriagemOrigem,
   UserStatus,
   AtrasoLiberacaoDestino,
@@ -69,6 +71,7 @@ import {
   LEAD_VENDA_OU_VGV_MESSAGE,
   leadImpedeRedistribuicao,
 } from './lead-redistribuicao.util';
+import { rendaComparavelDoLead } from './lead-renda-compativel';
 import type { LeadNotifySnapshot } from '../lead-notify/lead-notify.messages';
 import { PresenceService } from '../presence/presence.service';
 import {
@@ -77,9 +80,16 @@ import {
   type OzapChatMessage,
 } from '../ozap/ozap-api.client';
 
-/** Dígitos nacionais (DDD + número), ignora DDI 55. */
+/** Chave de duplicidade. +55 vira número nacional; outro país guarda o E.164 inteiro. */
 function nationalPhoneKey(value: string): string {
-  let digits = value.replace(/\D/g, '');
+  const trimmed = value.trim();
+  let digits = trimmed.replace(/\D/g, '');
+  const brasil =
+    digits.startsWith('55') && (digits.length === 12 || digits.length === 13);
+  if (trimmed.startsWith('+')) {
+    if (brasil) return digits.slice(2, 13);
+    return digits.slice(0, 15);
+  }
   if (digits.startsWith('55') && digits.length >= 12) {
     digits = digits.slice(2);
   }
@@ -147,6 +157,41 @@ function parseOptionalCreatedAt(value?: string | null): Date | null {
   return date;
 }
 
+function classificarCampanhaLead(
+  origem: string | null | undefined,
+  meta: {
+    campaignId: string | null;
+    campaignName: string | null;
+    formName?: string | null;
+  } | null,
+) {
+  const form = meta?.formName?.trim();
+  if (form) {
+    return {
+      chave: `meta:form:${form.toLowerCase()}`,
+      nome: form,
+      canal: 'meta',
+    };
+  }
+  const id = meta?.campaignId?.trim();
+  const nome = meta?.campaignName?.trim();
+  if (id || nome) {
+    return {
+      chave: id ? `meta:${id}` : `meta:nome:${(nome ?? '').toLowerCase()}`,
+      nome: nome || id || 'Meta',
+      canal: 'meta',
+    };
+  }
+  const texto = (origem ?? '').toLowerCase();
+  if (texto.includes('mcmv') && texto.includes('olx')) {
+    return { chave: 'olx:mcmv', nome: 'MCMV OLX', canal: 'olx' };
+  }
+  if (texto.includes('olx')) {
+    return { chave: 'olx:grupo', nome: 'Grupo OLX', canal: 'olx' };
+  }
+  return { chave: 'outro', nome: 'Outros canais', canal: 'outro' };
+}
+
 @Injectable()
 export class LeadsService {
   constructor(
@@ -160,6 +205,7 @@ export class LeadsService {
     private readonly presence: PresenceService,
     private readonly ozapApi: OzapApiClient,
     private readonly fila: LeadFilaService,
+    @Optional() private readonly webhooks?: import('../api-v1/webhooks/webhooks.service').WebhookEventosService,
   ) {}
 
   async create(
@@ -180,6 +226,7 @@ export class LeadsService {
     await this.ensureStageIsValid(tenantId, stage, placement.funilId);
 
     const telefone = dto.telefone.trim();
+    await this.assertTelefoneDisponivel(tenantId, telefone);
     const phoneDigits = telefone.replace(/\D/g, "");
     const emailRaw = dto.email?.trim().toLowerCase() || "";
     const email =
@@ -195,15 +242,17 @@ export class LeadsService {
     );
     const prospeccao = sanitizeProspeccao(dto.prospeccao);
 
-    const created = await this.prisma.lead.create({
+    const created = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.lead.create({
       data: {
         tenantId,
         tipo: dto.tipo === 'cliente' ? ContatoTipo.cliente : ContatoTipo.lead,
         nome: dto.nome.trim(),
         telefone,
         email,
-        origem: dto.origem?.trim() || 'Não informado',
+        origem: dto.origem?.trim() || '',
         interesse: dto.interesse,
+        categoria: dto.categoria || null,
         cidade: dto.cidade.trim(),
         bairro: dto.bairro.trim(),
         stage,
@@ -227,6 +276,17 @@ export class LeadsService {
         ...timing,
       },
       select: leadSelect,
+    });
+      if (row.tipo === ContatoTipo.lead) {
+        await this.webhooks?.gravar(tx, {
+          tenantId,
+          nome: 'lead.created',
+          resourceId: row.id,
+          resourceType: 'lead',
+          occurredAt: row.createdAt,
+        });
+      }
+      return row;
     });
     await registrarAtribuicoes(this.prisma, [
       {
@@ -382,6 +442,7 @@ export class LeadsService {
             email,
             origem: origemByLabel.get(origemRaw) ?? origemRaw,
             interesse: item.interesse ?? 'Comprar',
+            categoria: item.categoria || null,
             cidade: (item.cidade?.trim() || 'Não informado').slice(0, 80),
             bairro: (item.bairro?.trim() || 'Não informado').slice(0, 80),
             stage: defaultStage,
@@ -443,10 +504,16 @@ export class LeadsService {
       );
     }
 
-    const disponiveis = await this.prisma.lead.count({
-      where: await this.poolAdminWhere(tenantId),
-    });
-    const [equipes, corretores] = await Promise.all([
+    const poolWhere = await this.poolAdminWhere(tenantId);
+    const [disponiveis, poolCampanhas, equipes, corretores] = await Promise.all([
+      this.prisma.lead.count({ where: poolWhere }),
+      this.prisma.lead.findMany({
+        where: poolWhere,
+        select: {
+          origem: true,
+          metaLink: { select: { campaignId: true, campaignName: true, formName: true } },
+        },
+      }),
       this.prisma.equipe.findMany({
         where: { tenantId },
         select: {
@@ -467,13 +534,15 @@ export class LeadsService {
       this.prisma.user.findMany({
         where: {
           tenantId,
-          role: { in: [Role.corretor, Role.treinee] },
+          role: { in: [Role.corretor, Role.treinee, Role.gerente] },
           status: UserStatus.ativo,
         },
         select: {
           id: true,
           name: true,
+          role: true,
           equipe: { select: { id: true, name: true } },
+          equipeGerenciada: { select: { id: true, name: true } },
         },
         orderBy: { name: 'asc' },
       }),
@@ -486,8 +555,20 @@ export class LeadsService {
       ),
     );
 
+    const campanhasMap = new Map<
+      string,
+      { chave: string; nome: string; canal: string; leads: number }
+    >();
+    for (const lead of poolCampanhas) {
+      const canal = classificarCampanhaLead(lead.origem, lead.metaLink);
+      const atual = campanhasMap.get(canal.chave) ?? { ...canal, leads: 0 };
+      atual.leads += 1;
+      campanhasMap.set(canal.chave, atual);
+    }
+
     return {
       disponiveis,
+      campanhas: [...campanhasMap.values()].sort((a, b) => b.leads - a.leads),
       equipes: equipes.map((e) => ({
         equipeId: e.id,
         nome: e.name,
@@ -498,10 +579,76 @@ export class LeadsService {
       corretores: corretores.map((c) => ({
         id: c.id,
         nome: c.name,
-        equipeNome: c.equipe?.name ?? null,
+        equipeNome: c.equipe?.name ?? c.equipeGerenciada?.name ?? null,
+        gerente: c.role === Role.gerente,
         online: onlineIds.has(c.id),
       })),
     };
+  }
+
+  /**
+   * Recebidos: leads criados no intervalo (inclui os que depois foram perdidos).
+   * Distribuídos: leads atribuídos a um corretor nesse intervalo.
+   */
+  async indicadoresPeriodo(
+    requester: AuthenticatedUser,
+    inicio: string,
+    fim: string,
+  ) {
+    const tenantId = requireTenantId(requester);
+    if (requester.role !== Role.admin && requester.role !== Role.gerente) {
+      throw new ForbiddenException(
+        'Somente admin e gerente acompanham esses indicadores.',
+      );
+    }
+    const start = new Date(inicio);
+    const end = new Date(fim);
+    if (
+      Number.isNaN(start.getTime()) ||
+      Number.isNaN(end.getTime()) ||
+      start > end
+    ) {
+      throw new BadRequestException('Período inválido.');
+    }
+
+    const [recebidos, perdas, distribuidos] = await Promise.all([
+      this.prisma.lead.count({
+        where: {
+          tenantId,
+          tipo: ContatoTipo.lead,
+          createdAt: { gte: start, lte: end },
+        },
+      }),
+      this.prisma.lead.count({
+        where: {
+          tenantId,
+          tipo: ContatoTipo.lead,
+          perdidoAt: { gte: start, lte: end },
+        },
+      }),
+      this.prisma.leadReatribuicao.findMany({
+        where: {
+          tenantId,
+          toCorretorId: { not: null },
+          createdAt: { gte: start, lte: end },
+          acao: {
+            in: [
+              LeadAtribuicaoAcao.entrada,
+              LeadAtribuicaoAcao.distribuicao,
+              LeadAtribuicaoAcao.reatribuicao,
+              LeadAtribuicaoAcao.roleta,
+              LeadAtribuicaoAcao.redistribuicao,
+              LeadAtribuicaoAcao.caca,
+            ],
+          },
+          lead: { tipo: ContatoTipo.lead },
+        },
+        distinct: ['leadId'],
+        select: { leadId: true },
+      }),
+    ]);
+
+    return { recebidos, distribuidos: distribuidos.length, perdas };
   }
 
   /** Admin/gerente: aloca leads sem dono (pool do admin) para o pool das equipes. */
@@ -535,25 +682,29 @@ export class LeadsService {
       throw new BadRequestException('Uma ou mais equipes são inválidas.');
     }
 
+    const usaCampanha = dto.alocacoes.some((item) => item.porCampanha?.length);
     const leads = await this.prisma.lead.findMany({
       where: await this.poolAdminWhere(tenantId),
       select: {
         id: true,
+        origem: true,
         origemAtrasoLiberacao: true,
         corretorId: true,
         equipeId: true,
+        metaLink: { select: { campaignId: true, campaignName: true, formName: true } },
       },
       orderBy: { createdAt: 'asc' },
-      take: totalPedido,
+      ...(usaCampanha ? {} : { take: totalPedido }),
     });
 
-    if (leads.length < totalPedido) {
+    if (!usaCampanha && leads.length < totalPedido) {
       throw new BadRequestException(
         `Há apenas ${leads.length} lead(s) disponíveis para distribuir (pedido: ${totalPedido}).`,
       );
     }
 
     let offset = 0;
+    const usados = new Set<string>();
     const resultado: Array<{
       equipeId: string;
       nome: string;
@@ -565,8 +716,27 @@ export class LeadsService {
     await this.prisma.$transaction(async (tx) => {
       for (const aloc of dto.alocacoes) {
         if (aloc.quantidade <= 0) continue;
-        const slice = leads.slice(offset, offset + aloc.quantidade);
-        offset += aloc.quantidade;
+        const slice = aloc.porCampanha?.length
+          ? aloc.porCampanha.flatMap((parte) => {
+              if (parte.quantidade <= 0) return [];
+              const compativeis = leads.filter((lead) => {
+                if (usados.has(lead.id)) return false;
+                return (
+                  classificarCampanhaLead(lead.origem, lead.metaLink).chave ===
+                  parte.chave
+                );
+              });
+              if (compativeis.length < parte.quantidade) {
+                throw new BadRequestException(
+                  `A campanha não tem ${parte.quantidade} lead(s) livres. Há ${compativeis.length}.`,
+                );
+              }
+              const escolhidos = compativeis.slice(0, parte.quantidade);
+              escolhidos.forEach((lead) => usados.add(lead.id));
+              return escolhidos;
+            })
+          : leads.slice(offset, offset + aloc.quantidade);
+        if (!aloc.porCampanha?.length) offset += aloc.quantidade;
         const retrabalhoIds = slice
           .filter((l) => isOrigemRetrabalho(l.origemAtrasoLiberacao))
           .map((l) => l.id);
@@ -677,10 +847,15 @@ export class LeadsService {
         where: {
           tenantId,
           id: { in: corretorIds },
-          role: { in: [Role.corretor, Role.treinee] },
+          role: { in: [Role.corretor, Role.treinee, Role.gerente] },
           status: UserStatus.ativo,
         },
-        select: { id: true, name: true, equipeId: true },
+        select: {
+          id: true,
+          name: true,
+          equipeId: true,
+          equipeGerenciada: { select: { id: true } },
+        },
       });
       if (corretores.length !== new Set(corretorIds).size) {
         throw new BadRequestException(
@@ -688,32 +863,54 @@ export class LeadsService {
         );
       }
 
+      const usaCampanha = dto.alocacoes.some((item) => item.porCampanha?.length);
       const leads = await this.leadsParaDistribuir(
         tenantId,
         leadWhere,
         selecionados,
-        totalPedido,
+        usaCampanha ? undefined : totalPedido,
       );
-      if (leads.length < totalPedido) {
+      if (!usaCampanha && leads.length < totalPedido) {
         throw new BadRequestException(
           `Há apenas ${leads.length} lead(s) disponíveis para distribuir (pedido: ${totalPedido}).`,
         );
       }
 
       let offset = 0;
+      const usados = new Set<string>();
       const resultado: Array<{
         corretorId: string;
         nome: string;
         quantidade: number;
         primeiroLeadId: string | null;
+        leadIds: string[];
       }> = [];
       const byId = new Map(corretores.map((c) => [c.id, c]));
 
       await this.prisma.$transaction(async (tx) => {
         for (const aloc of dto.alocacoes!) {
           if (aloc.quantidade <= 0) continue;
-          const slice = leads.slice(offset, offset + aloc.quantidade);
-          offset += aloc.quantidade;
+          const slice = aloc.porCampanha?.length
+            ? aloc.porCampanha.flatMap((parte) => {
+                if (parte.quantidade <= 0) return [];
+                const compativeis = leads.filter((lead) => {
+                  if (usados.has(lead.id)) return false;
+                  return (
+                    classificarCampanhaLead(lead.origem, lead.metaLink).chave ===
+                    parte.chave
+                  );
+                });
+                if (compativeis.length < parte.quantidade) {
+                  throw new BadRequestException(
+                    `A campanha não tem ${parte.quantidade} lead(s) livres. Há ${compativeis.length}.`,
+                  );
+                }
+                const escolhidos = compativeis.slice(0, parte.quantidade);
+                escolhidos.forEach((lead) => usados.add(lead.id));
+                return escolhidos;
+              })
+            : leads.slice(offset, offset + aloc.quantidade);
+          if (!aloc.porCampanha?.length) offset += aloc.quantidade;
           const corretor = byId.get(aloc.corretorId)!;
           const ids = slice.map((lead) => lead.id);
           if (ids.length !== aloc.quantidade) {
@@ -723,7 +920,7 @@ export class LeadsService {
           }
           const owner = {
             corretorId: corretor.id,
-            equipeId: corretor.equipeId,
+            equipeId: corretor.equipeId ?? corretor.equipeGerenciada?.id ?? null,
           };
           const limite = {
             tenantId,
@@ -777,7 +974,7 @@ export class LeadsService {
               fromCorretorId: lead.corretorId,
               toCorretorId: corretor.id,
               fromEquipeId: lead.equipeId,
-              toEquipeId: corretor.equipeId,
+              toEquipeId: owner.equipeId,
             })),
           );
           resultado.push({
@@ -785,6 +982,7 @@ export class LeadsService {
             nome: corretor.name,
             quantidade: slice.length,
             primeiroLeadId: slice[0]?.id ?? null,
+            leadIds: slice.map((lead) => lead.id),
           });
         }
       });
@@ -795,7 +993,7 @@ export class LeadsService {
         ok: true,
         total: totalPedido,
         porCorretor: null,
-        distribuicao: resultado.map(({ primeiroLeadId: _id, ...rest }) => rest),
+        distribuicao: resultado.map(({ primeiroLeadId: _id, leadIds: _ids, ...rest }) => rest),
       };
     }
 
@@ -803,10 +1001,15 @@ export class LeadsService {
     const corretores = await this.prisma.user.findMany({
       where: {
         tenantId,
-        role: { in: [Role.corretor, Role.treinee] },
+        role: { in: [Role.corretor, Role.treinee, Role.gerente] },
         status: UserStatus.ativo,
       },
-      select: { id: true, name: true, equipeId: true },
+      select: {
+        id: true,
+        name: true,
+        equipeId: true,
+        equipeGerenciada: { select: { id: true } },
+      },
       orderBy: { name: 'asc' },
     });
 
@@ -830,6 +1033,7 @@ export class LeadsService {
 
     const counts = new Map(corretores.map((c) => [c.id, 0]));
     const firstLead = new Map<string, string>();
+    const leadIdsPorCorretor = new Map<string, string[]>();
     const assignments: Array<{
       leadId: string;
       corretorId: string;
@@ -845,11 +1049,14 @@ export class LeadsService {
       assignments.push({
         leadId: lead.id,
         corretorId: corretor.id,
-        equipeId: corretor.equipeId,
+        equipeId: corretor.equipeId ?? corretor.equipeGerenciada?.id ?? null,
         retrabalho: isOrigemRetrabalho(lead.origemAtrasoLiberacao),
       });
       counts.set(corretor.id, (counts.get(corretor.id) ?? 0) + 1);
       if (!firstLead.has(corretor.id)) firstLead.set(corretor.id, lead.id);
+      const ids = leadIdsPorCorretor.get(corretor.id) ?? [];
+      ids.push(lead.id);
+      leadIdsPorCorretor.set(corretor.id, ids);
     });
 
     const leadAntes = new Map(leads.map((lead) => [lead.id, lead]));
@@ -896,6 +1103,7 @@ export class LeadsService {
         corretorId: c.id,
         quantidade: counts.get(c.id) ?? 0,
         primeiroLeadId: firstLead.get(c.id) ?? null,
+        leadIds: leadIdsPorCorretor.get(c.id) ?? [],
       })),
     );
 
@@ -1024,6 +1232,7 @@ export class LeadsService {
 
     const where: Prisma.LeadWhereInput = {
       perdidoAt: null,
+      baseFria: false,
       ...(tipoFiltro ? { tipo: tipoFiltro } : {}),
       ...leadScope,
       ...(query.stage ? { stage: query.stage } : {}),
@@ -1194,6 +1403,20 @@ export class LeadsService {
         vgv: doc.vgv,
       });
     }
+    const propostas =
+      leadIds.length === 0
+        ? []
+        : await this.prisma.proposta.groupBy({
+            by: ['leadId'],
+            where: { tenantId, leadId: { in: leadIds } },
+            _count: { _all: true },
+          });
+    const propostasPorLead = new Map(
+      propostas
+        .filter((row) => row.leadId)
+        .map((row) => [row.leadId as string, row._count._all]),
+    );
+
     const vendaSlugs = [...monCtx.etapasBySlug.values()]
       .filter((etapa) => etapa.papel === FunilEtapaPapel.venda)
       .map((etapa) => etapa.slug);
@@ -1209,6 +1432,7 @@ export class LeadsService {
           documentacaoStatus2:
             fromBatch?.status2 ?? fromNested?.status2 ?? null,
           documentacaoVgv: fromBatch?.vgv ?? fromNested?.vgv ?? null,
+          propostasCount: propostasPorLead.get(lead.id) ?? 0,
           podeRedistribuir: !leadImpedeRedistribuicao({
             stage: lead.stage,
             vendaSlugs,
@@ -1247,7 +1471,12 @@ export class LeadsService {
         isCorretorLike(requester.role) &&
         lead.tipo === ContatoTipo.cliente &&
         lead.corretorId === requester.id;
-      if (!adminLead && !corretorCliente) {
+      const soloLead =
+        isCorretorLike(requester.role) &&
+        lead.tipo === ContatoTipo.lead &&
+        lead.corretorId === requester.id &&
+        (await this.isSoloTenant(tenantId));
+      if (!adminLead && !corretorCliente && !soloLead) {
         throw new NotFoundException('Lead não encontrado.');
       }
       return this.decorateOne(lead, requester);
@@ -1268,8 +1497,64 @@ export class LeadsService {
     return this.decorateOne(lead, requester);
   }
 
+  /** Imóveis gerais cuja renda a partir de cabe na renda do lead. */
+  async imoveisCompativeis(id: string, requester: AuthenticatedUser) {
+    const tenantId = requireTenantId(requester);
+    const lead = await this.findOne(id, requester);
+    const rendaLead = rendaComparavelDoLead(lead.renda, lead.tags);
+    if (rendaLead == null) {
+      return { rendaLead: null, imoveis: [] };
+    }
+
+    const imoveis = await this.prisma.empreendimento.findMany({
+      where: {
+        tenantId,
+        ativo: true,
+        rendaAPartirDe: { not: null, lte: rendaLead },
+      },
+      select: {
+        id: true,
+        nome: true,
+        cidade: true,
+        endereco: true,
+        tipo: true,
+        quartos: true,
+        valorReferencia: true,
+        rendaAPartirDe: true,
+        imagemUrl: true,
+        construtora: { select: { nome: true } },
+      },
+      orderBy: [{ rendaAPartirDe: 'desc' }, { nome: 'asc' }],
+      take: 200,
+    });
+
+    return {
+      rendaLead,
+      imoveis: imoveis.map((item) => ({
+        id: item.id,
+        nome: item.nome,
+        cidade: item.cidade,
+        endereco: item.endereco,
+        tipo: item.tipo,
+        quartos: item.quartos,
+        valorReferencia: item.valorReferencia,
+        rendaAPartirDe: item.rendaAPartirDe,
+        imagemUrl: item.imagemUrl,
+        construtora: item.construtora?.nome ?? null,
+      })),
+    };
+  }
+
+  private async isSoloTenant(tenantId: string): Promise<boolean> {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { plano: true },
+    });
+    return tenant?.plano === TenantPlano.solo;
+  }
+
   /**
-   * Lista leads marcados como perdidos — exclusivo do admin.
+   * Lista leads marcados como perdidos — admin, ou corretor do plano Solo (próprios).
    */
   async findLost(
     query: QueryLeadsDto,
@@ -1277,9 +1562,17 @@ export class LeadsService {
   ): Promise<PaginatedLeads> {
     const tenantId = requireTenantId(requester);
     if (!canViewLostLeads(requester)) {
-      throw new ForbiddenException(
-        'Apenas administradores podem ver leads perdidos.',
-      );
+      if (
+        !(await this.isSoloTenant(tenantId)) ||
+        !isCorretorLike(requester.role)
+      ) {
+        throw new ForbiddenException(
+          'Apenas administradores podem ver leads perdidos.',
+        );
+      }
+      return this.findLostByTipo(tenantId, ContatoTipo.lead, query, {
+        corretorId: requester.id,
+      });
     }
 
     return this.findLostByTipo(tenantId, ContatoTipo.lead, query);
@@ -1288,7 +1581,11 @@ export class LeadsService {
   /** Contagem de leads perdidos por motivo (cards do topo). */
   async findLostKpis(requester: AuthenticatedUser) {
     const tenantId = requireTenantId(requester);
-    if (!canViewLostLeads(requester)) {
+    const soloCorretor =
+      !canViewLostLeads(requester) &&
+      isCorretorLike(requester.role) &&
+      (await this.isSoloTenant(tenantId));
+    if (!canViewLostLeads(requester) && !soloCorretor) {
       throw new ForbiddenException(
         'Apenas administradores podem ver leads perdidos.',
       );
@@ -1300,6 +1597,7 @@ export class LeadsService {
         tenantId,
         tipo: ContatoTipo.lead,
         perdidoAt: { not: null },
+        ...(soloCorretor ? { corretorId: requester.id } : {}),
       },
       _count: { _all: true },
     });
@@ -1491,7 +1789,27 @@ export class LeadsService {
         )
       : null;
 
-    const updated = await this.prisma.lead.update({
+    if (dto.telefone !== undefined) {
+      await this.assertTelefoneDisponivel(tenantId, dto.telefone, id);
+    }
+
+    const antesPublico = await this.prisma.lead.findFirst({
+      where: { id, tenantId },
+      select: {
+        tipo: true,
+        nome: true,
+        telefone: true,
+        email: true,
+        origem: true,
+        interesse: true,
+        categoria: true,
+        cidade: true,
+        bairro: true,
+        prioridade: true,
+      },
+    });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.lead.update({
       where: { id },
       data: {
         ...(dto.nome !== undefined ? { nome: dto.nome.trim() } : {}),
@@ -1507,6 +1825,7 @@ export class LeadsService {
           ? { origem: dto.origem.trim() || 'Não informado' }
           : {}),
         ...(dto.interesse !== undefined ? { interesse: dto.interesse } : {}),
+        ...(dto.categoria !== undefined ? { categoria: dto.categoria || null } : {}),
         ...(dto.cidade !== undefined ? { cidade: dto.cidade.trim() } : {}),
         ...(dto.bairro !== undefined ? { bairro: dto.bairro.trim() } : {}),
         ...(dto.stage !== undefined ? { stage: dto.stage } : {}),
@@ -1586,6 +1905,27 @@ export class LeadsService {
       },
       select: leadSelect,
     });
+      if (row.tipo === ContatoTipo.lead && antesPublico?.tipo === ContatoTipo.lead) {
+        const { leadPublicoMudou } = await import('../api-v1/webhooks/webhook-eventos');
+        if (leadPublicoMudou(antesPublico, row)) {
+          await this.webhooks?.gravar(tx, {
+            tenantId,
+            nome: 'lead.updated',
+            resourceId: row.id,
+            resourceType: 'lead',
+          });
+        }
+        if (stageChanged) {
+          await this.webhooks?.gravar(tx, {
+            tenantId,
+            nome: 'lead.stage_changed',
+            resourceId: row.id,
+            resourceType: 'lead',
+          });
+        }
+      }
+      return row;
+    });
     if (!stageChanged) {
       await this.monitoramento.recordMovement(id, 'edicao');
     }
@@ -1616,8 +1956,6 @@ export class LeadsService {
         tenantId,
         userId: assignment.corretorId,
         lead: this.notifySnapshot(updated),
-        skipEmail: Boolean(previousCorretorId),
-        whatsappPessoal: !previousCorretorId,
       });
     }
     return this.decorateOne(updated, requester);
@@ -1646,6 +1984,7 @@ export class LeadsService {
       where: { id, tenantId },
       select: {
         stage: true,
+        tipo: true,
         funilId: true,
         construtoraId: true,
         empreendimentoId: true,
@@ -1683,7 +2022,8 @@ export class LeadsService {
       : null;
 
     const etapaPerdida = stagePapel === FunilEtapaPapel.perdido;
-    const lead = await this.prisma.lead.update({
+    const lead = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.lead.update({
       where: { id },
       data: {
         stage,
@@ -1703,6 +2043,20 @@ export class LeadsService {
           : {}),
       },
       select: leadSelect,
+    });
+      if (
+        stageChanged &&
+        previous?.tipo === ContatoTipo.lead &&
+        row.tipo === ContatoTipo.lead
+      ) {
+        await this.webhooks?.gravar(tx, {
+          tenantId,
+          nome: 'lead.stage_changed',
+          resourceId: row.id,
+          resourceType: 'lead',
+        });
+      }
+      return row;
     });
     if (isAnalise && dto.empreendimentoId) {
       await this.upsertInteresseAtivo(
@@ -2034,6 +2388,66 @@ export class LeadsService {
         filaDistribuidoAt: new Date(),
       },
       select: leadSelect,
+    });
+    return this.decorateOne(updated, requester);
+  }
+
+  /** Tira o lead de Leads perdidos e devolve ao início do funil, no corretor escolhido. */
+  async restaurar(
+    id: string,
+    corretorId: string,
+    requester: AuthenticatedUser,
+  ): Promise<LeadEntity> {
+    const tenantId = requireTenantId(requester);
+    if (!corretorId?.trim()) {
+      throw new BadRequestException('Selecione o corretor que vai receber o lead.');
+    }
+    const existing = await this.prisma.lead.findFirst({
+      where: { id, tenantId, perdidoAt: { not: null } },
+      select: leadSelect,
+    });
+    if (!existing) {
+      throw new NotFoundException('Lead perdido não encontrado.');
+    }
+    const corretor = await this.prisma.user.findFirst({
+      where: {
+        id: corretorId,
+        tenantId,
+        status: UserStatus.ativo,
+        role: { in: [Role.corretor, Role.treinee, Role.gerente] },
+      },
+      select: { id: true, equipeId: true },
+    });
+    if (!corretor) {
+      throw new BadRequestException('Corretor inválido para receber o lead.');
+    }
+    const placement = await this.funis.comercialPlacement(tenantId);
+    const timing = await this.monitoramento.stageChangeData(
+      tenantId,
+      placement.stage,
+      new Date(),
+      placement.funilId,
+    );
+    const updated = await this.prisma.lead.update({
+      where: { id },
+      data: {
+        funilId: placement.funilId,
+        stage: placement.stage,
+        ...(timing ?? {}),
+        perdidoAt: null,
+        motivoPerda: null,
+        perdidoPorId: null,
+        corretorId: corretor.id,
+        equipeId: corretor.equipeId,
+        roletaPrazoAt: null,
+        roletaRedistribuido: false,
+      },
+      select: leadSelect,
+    });
+    void this.leadNotify.notifyAssigned({
+      tenantId,
+      userId: corretor.id,
+      lead: this.notifySnapshot(updated),
     });
     return this.decorateOne(updated, requester);
   }
@@ -2706,6 +3120,7 @@ export class LeadsService {
     return {
       tenantId,
       tipo: ContatoTipo.lead,
+      baseFria: false,
       perdidoAt: null,
       corretorId: null,
       equipeId: null,
@@ -2722,9 +3137,15 @@ export class LeadsService {
   ): Promise<
     Array<{
       id: string;
+      origem: string | null;
       origemAtrasoLiberacao: AtrasoLiberacaoDestino | null;
       corretorId: string | null;
       equipeId: string | null;
+      metaLink: {
+        campaignId: string | null;
+        campaignName: string | null;
+        formName: string | null;
+      } | null;
     }>
   > {
     if (leadIds.length > 0) {
@@ -2742,9 +3163,11 @@ export class LeadsService {
         },
         select: {
           id: true,
+          origem: true,
           origemAtrasoLiberacao: true,
           corretorId: true,
           equipeId: true,
+          metaLink: { select: { campaignId: true, campaignName: true, formName: true } },
         },
       });
       if (found.length !== leadIds.length) {
@@ -2760,9 +3183,11 @@ export class LeadsService {
       where: poolWhere,
       select: {
         id: true,
+        origem: true,
         origemAtrasoLiberacao: true,
         corretorId: true,
         equipeId: true,
+        metaLink: { select: { campaignId: true, campaignName: true, formName: true } },
       },
       orderBy: { createdAt: 'asc' },
       ...(take != null ? { take } : {}),
@@ -2794,6 +3219,7 @@ export class LeadsService {
     telefone: string;
     origem: string;
     cidade: string;
+    interesse?: string | null;
     corretorId: string | null;
   }): LeadNotifySnapshot & { corretorId: string | null } {
     return {
@@ -2802,6 +3228,7 @@ export class LeadsService {
       telefone: lead.telefone,
       origem: lead.origem,
       cidade: lead.cidade,
+      interesse: lead.interesse,
       corretorId: lead.corretorId,
     };
   }
@@ -2813,6 +3240,7 @@ export class LeadsService {
       corretorId: string;
       quantidade: number;
       primeiroLeadId: string | null;
+      leadIds?: string[];
     }>,
   ) {
     for (const item of items) {
@@ -2821,6 +3249,7 @@ export class LeadsService {
         userId: item.corretorId,
         quantidade: item.quantidade,
         leadId: item.primeiroLeadId,
+        leadIds: item.leadIds,
         actorUserId,
       });
     }
@@ -2834,6 +3263,9 @@ export class LeadsService {
     },
     requester: AuthenticatedUser,
   ): Promise<void> {
+    if (requester.role === Role.admin || requester.role === Role.super_admin) {
+      return;
+    }
     const allowed = await this.teamScope.canAccessCorretor(
       requester,
       lead.corretorId,
@@ -2866,15 +3298,17 @@ export class LeadsService {
 
     return rows
       .filter((lead) => {
+        if (
+          requester.role === Role.admin ||
+          requester.role === Role.super_admin
+        ) {
+          return true;
+        }
         if (lead.origemAtrasoLiberacao === AtrasoLiberacaoDestino.retrabalho) {
           return this.canManageRetrabalho(requester);
         }
         if (!lead.corretorId) {
-          if (
-            requester.role === Role.admin ||
-            requester.role === Role.super_admin ||
-            requester.role === Role.analista
-          ) {
+          if (requester.role === Role.analista) {
             return true;
           }
           if (requester.role === Role.gerente) {
@@ -2884,9 +3318,7 @@ export class LeadsService {
           return false;
         }
         if (
-          (requester.role === Role.admin ||
-            requester.role === Role.super_admin ||
-            requester.role === Role.gerente) &&
+          requester.role === Role.gerente &&
           lead.corretorId === requester.id
         ) {
           return true;
@@ -3124,19 +3556,161 @@ export class LeadsService {
     return { tipo: kindLabel, phones, emails };
   }
 
+  private async leadFrioPorTelefone(tenantId: string, telefone: string) {
+    const key = nationalPhoneKey(telefone);
+    if (!key) return null;
+    const rows = await this.prisma.lead.findMany({
+      where: {
+        tenantId,
+        baseFria: true,
+        perdidoAt: null,
+        tipo: ContatoTipo.lead,
+      },
+      select: { id: true, telefone: true },
+    });
+    return rows.find((row) => nationalPhoneKey(row.telefone) === key) ?? null;
+  }
+
+  /**
+   * Cadastro com telefone que já está na base fria tira o lead de lá
+   * e entrega para quem tentou criar (ou para o corretor escolhido no formulário).
+   */
+  private async adotarLeadFrio(
+    id: string,
+    dto: CreateLeadDto,
+    requester: AuthenticatedUser,
+    tenantId: string,
+    assignment: { corretorId: string | null; equipeId: string | null },
+    stage: string,
+    funilId: string,
+  ): Promise<LeadEntity> {
+    let corretorId = assignment.corretorId;
+    let equipeId = assignment.equipeId;
+    if (!corretorId) {
+      corretorId = requester.id;
+      const self = await this.prisma.user.findFirst({
+        where: { id: requester.id, tenantId },
+        select: { equipeId: true, role: true },
+      });
+      equipeId = self?.equipeId ?? null;
+      if (self?.role === Role.gerente) {
+        const equipe = await this.prisma.equipe.findFirst({
+          where: { gerenteId: requester.id, tenantId },
+          select: { id: true },
+        });
+        equipeId = equipe?.id ?? equipeId;
+      }
+    }
+    const telefone = dto.telefone.trim();
+    const phoneDigits = telefone.replace(/\D/g, '');
+    const emailRaw = dto.email?.trim().toLowerCase() || '';
+    const email =
+      emailRaw ||
+      `contato.${phoneDigits || Date.now()}@sem-email.local`;
+    const prospeccao = sanitizeProspeccao(dto.prospeccao);
+    const timing = await this.monitoramento.stageChangeData(
+      tenantId,
+      stage,
+      new Date(),
+      funilId,
+    );
+    const updated = await this.prisma.lead.update({
+      where: { id },
+      data: {
+        nome: dto.nome.trim(),
+        telefone,
+        email,
+        origem: dto.origem?.trim() || '',
+        interesse: dto.interesse,
+        categoria: dto.categoria || null,
+        cidade: dto.cidade.trim(),
+        bairro: dto.bairro.trim(),
+        stage,
+        funilId,
+        prioridade: dto.prioridade ?? 'Média',
+        renda: dto.renda ?? null,
+        tipoRenda: dto.tipoRenda?.trim() || null,
+        estadoCivil: dto.estadoCivil?.trim() || null,
+        cpf: dto.cpf?.trim() || null,
+        rg: dto.rg?.trim() || null,
+        endereco: dto.endereco?.trim() || null,
+        cep: dto.cep?.trim() || null,
+        orcamentoMax: dto.orcamentoMax ?? null,
+        quartosMin: dto.quartosMin ?? null,
+        vagasMin: dto.vagasMin ?? null,
+        ...(prospeccao !== undefined ? { prospeccao } : {}),
+        tags: dto.tags ?? [],
+        corretorId,
+        equipeId,
+        baseFria: false,
+        origemBaseFria: true,
+        baseFriaEm: null,
+        ...timing,
+      },
+      select: leadSelect,
+    });
+    await registrarAtribuicoes(this.prisma, [
+      {
+        tenantId,
+        leadId: updated.id,
+        acao: LeadAtribuicaoAcao.distribuicao,
+        actorId: requester.id,
+        toCorretorId: corretorId,
+        toEquipeId: equipeId,
+      },
+    ]);
+    await this.seedInteresses(
+      updated.id,
+      tenantId,
+      dto.empreendimentoIds,
+      dto.imovelIds,
+      corretorId,
+    );
+    void this.leadNotify.notifyNewLead({
+      tenantId,
+      lead: this.notifySnapshot(updated),
+      actorUserId: requester.id,
+    });
+    return this.decorateOne(updated, requester);
+  }
+
+  private async assertTelefoneDisponivel(
+    tenantId: string,
+    telefone: string,
+    ignoreId?: string,
+  ) {
+    const key = nationalPhoneKey(telefone);
+    if (!key) return;
+    const rows = await this.prisma.lead.findMany({
+      where: {
+        tenantId,
+        perdidoAt: null,
+        ...(ignoreId ? { id: { not: ignoreId } } : {}),
+      },
+      select: { nome: true, telefone: true, tipo: true },
+    });
+    const duplicado = rows.find((row) => nationalPhoneKey(row.telefone) === key);
+    if (!duplicado) return;
+    const kind = duplicado.tipo === ContatoTipo.cliente ? 'cliente' : 'lead';
+    throw new ConflictException(
+      `Já existe um ${kind} com este telefone (${duplicado.nome}).`,
+    );
+  }
+
   private async loadImportExistingIndex(
     tenantId: string,
     tipo: ContatoTipo,
   ) {
     const rows = await this.prisma.lead.findMany({
-      where: { tenantId, tipo, perdidoAt: null },
-      select: { nome: true, telefone: true, email: true },
+      where: { tenantId, perdidoAt: null },
+      select: { nome: true, telefone: true, email: true, tipo: true },
     });
     const phone = new Map<string, string>();
     const email = new Map<string, string>();
     for (const row of rows) {
       const phoneKey = nationalPhoneKey(row.telefone);
       if (phoneKey && !phone.has(phoneKey)) phone.set(phoneKey, row.nome);
+      if (row.tipo !== tipo) continue;
       const emailKey = row.email.trim().toLowerCase();
       if (!isSyntheticEmail(emailKey) && !email.has(emailKey)) {
         email.set(emailKey, row.nome);

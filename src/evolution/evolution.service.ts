@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import QRCode from 'qrcode';
 import {
   Prisma,
   WhatsappConnectionStatus,
@@ -17,6 +18,12 @@ import { EvolutionApiClient, EvolutionApiError } from './evolution-api.client';
 import {
   MAX_WHATSAPP_ATTEMPTS,
   NOVO_LEAD_NOTIFICATION,
+  agendaLembreteJanela,
+  agendaLembreteWhatsApp,
+  AGENDA_LEMBRETE_AGORA,
+  isAgendaLembrete,
+  digitsOnly,
+  whatsappDestination,
   instanceNameForUser,
   leadWhatsappMessage,
   mapEvolutionState,
@@ -24,6 +31,7 @@ import {
   phoneFromJid,
   readConnectionState,
   readQrBase64,
+  readQrCode,
 } from './evolution.messages';
 
 const RETRY_MS = [20_000, 60_000, 180_000];
@@ -65,6 +73,40 @@ export class EvolutionService implements OnModuleInit {
       return this.empty();
     }
     return this.toPublic(row, this.qrByUser.get(user.id) ?? null);
+  }
+
+  async senderStatus(): Promise<PublicConnection> {
+    const instanceName = this.notifyInstanceName();
+    if (!this.api.configured()) return { ...this.empty(), status: 'disconnected' };
+    try {
+      const state = readConnectionState(await this.api.connectionState(instanceName));
+      const status = state ? mapEvolutionState(state) : 'disconnected';
+      return { ...this.empty(), status };
+    } catch {
+      return { ...this.empty(), status: 'disconnected' };
+    }
+  }
+
+  async connectSender(user: AuthenticatedUser): Promise<PublicConnection> {
+    this.assertTenantUser(user);
+    this.assertConfigured();
+    const instanceName = this.notifyInstanceName();
+    await this.api.logout(instanceName).catch(() => undefined);
+    await this.api.deleteInstance(instanceName).catch(() => undefined);
+    try {
+      await this.api.createInstance(instanceName, this.webhookUrl());
+    } catch (error) {
+      if (!this.alreadyExists(error)) throw this.asHttp(error);
+    }
+    const qr = await this.waitForQr(instanceName);
+    return {
+      status: 'connecting',
+      phoneNumber: null,
+      notificationsEnabled: true,
+      connectedAt: null,
+      lastConnectionCheck: null,
+      qrCode: qr,
+    };
   }
 
   async connect(user: AuthenticatedUser): Promise<PublicConnection> {
@@ -256,46 +298,148 @@ export class EvolutionService implements OnModuleInit {
     }
   }
 
+  /** Lembrete de agenda (1 dia, 2 horas ou 1 hora). Um envio por usuário e janela. */
+  async enqueueAgendaLembrete(params: {
+    tenantId: string;
+    userId: string;
+    agendamentoId: string;
+    leadId?: string | null;
+    notificationType: string;
+  }): Promise<void> {
+    if (!isAgendaLembrete(params.notificationType)) return;
+    try {
+      const existing = await this.prisma.whatsappNotification.findFirst({
+        where: {
+          tenantId: params.tenantId,
+          userId: params.userId,
+          agendamentoId: params.agendamentoId,
+          notificationType: params.notificationType,
+        },
+        select: { id: true },
+      });
+      if (existing) return;
+      const created = await this.prisma.whatsappNotification.create({
+        data: {
+          tenantId: params.tenantId,
+          userId: params.userId,
+          leadId: params.leadId ?? null,
+          agendamentoId: params.agendamentoId,
+          notificationType: params.notificationType,
+          status: WhatsappNotificationStatus.pending,
+        },
+        select: { id: true },
+      });
+      void this.deliver(created.id);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return;
+      }
+      this.logger.warn(
+        `Fila WhatsApp não gravada agenda=${params.agendamentoId}: ${
+          error instanceof Error ? error.message : 'erro'
+        }`,
+      );
+    }
+  }
+
   private async deliver(id: string): Promise<void> {
     const row = await this.prisma.whatsappNotification.findUnique({
       where: { id },
       include: {
-        user: { select: { name: true } },
+        user: { select: { name: true, role: true, whatsapp: true, phone: true } },
         lead: { select: { nome: true, interesse: true, origem: true, tenantId: true } },
+        agendamento: {
+          select: {
+            titulo: true,
+            startsAt: true,
+            status: true,
+            tenantId: true,
+            lead: { select: { nome: true } },
+          },
+        },
       },
     });
     if (!row || row.status === WhatsappNotificationStatus.sent) return;
-    if (row.lead.tenantId !== row.tenantId) {
+    const agenda = isAgendaLembrete(row.notificationType);
+    if (agenda) {
+      if (
+        !row.agendamento ||
+        row.agendamento.tenantId !== row.tenantId ||
+        row.agendamento.status !== 'agendado' ||
+        (row.notificationType === AGENDA_LEMBRETE_AGORA
+          ? Date.now() - row.agendamento.startsAt.getTime() > 15 * 60 * 1000
+          : row.agendamento.startsAt.getTime() <= Date.now())
+      ) {
+        await this.finish(row.id, WhatsappNotificationStatus.skipped, 'Compromisso indisponível.');
+        return;
+      }
+    } else if (!row.lead || row.lead.tenantId !== row.tenantId) {
       await this.finish(row.id, WhatsappNotificationStatus.skipped, 'Lead de outra imobiliária.');
       return;
     }
     const connection = await this.prisma.whatsappConnection.findUnique({
       where: { userId: row.userId },
     });
-    if (!connection || connection.tenantId !== row.tenantId) {
-      await this.finish(row.id, WhatsappNotificationStatus.skipped, 'WhatsApp não conectado.');
+    const sender = this.notifyInstanceName();
+    const profileWhatsapp = whatsappDestination(row.user.whatsapp ?? '');
+    const hasProfileWhatsapp = profileWhatsapp.length >= 12;
+    // Lead recebido vai só para o WhatsApp do perfil. O QR da conexão não substitui esse cadastro.
+    if (!agenda && !hasProfileWhatsapp) {
+      this.logger.warn(`WhatsApp ignorado user=${row.userId}: WhatsApp do perfil não cadastrado.`);
+      await this.finish(row.id, WhatsappNotificationStatus.skipped, 'WhatsApp do perfil não cadastrado.');
       return;
     }
-    if (!connection.notificationsEnabled) {
+    if (
+      agenda &&
+      connection &&
+      connection.tenantId === row.tenantId &&
+      !connection.notificationsEnabled &&
+      !hasProfileWhatsapp
+    ) {
       await this.finish(row.id, WhatsappNotificationStatus.skipped, 'Avisos desativados.');
       return;
     }
-    if (connection.connectionStatus !== WhatsappConnectionStatus.connected || !connection.phoneNumber) {
-      await this.retryOrStop(row.id, row.attempts, 'WhatsApp não conectado.');
+    const fromProfile = [row.user.whatsapp, row.user.phone]
+      .map((value) => whatsappDestination(value ?? ''))
+      .find((value) => value.length >= 12);
+    const phone = !agenda
+      ? profileWhatsapp
+      : fromProfile ||
+        (connection && connection.tenantId === row.tenantId
+          ? (await this.ensurePhone(connection)) ?? ''
+          : '');
+    if (!phone) {
+      this.logger.warn(`WhatsApp ignorado user=${row.userId}: corretor sem número de WhatsApp.`);
+      await this.finish(row.id, WhatsappNotificationStatus.skipped, 'Corretor sem número de WhatsApp.');
       return;
     }
     const attempt = row.attempts + 1;
     try {
-      await this.api.sendText(
-        connection.instanceName,
-        connection.phoneNumber,
-        leadWhatsappMessage({
-          nomeCorretor: row.user.name,
-          nomeLead: row.lead.nome,
-          interesse: row.lead.interesse,
-          origem: row.lead.origem,
-        }),
-      );
+      await this.api.createInstance(sender, this.webhookUrl()).catch((error: unknown) => {
+        if (!this.alreadyExists(error)) throw error;
+      });
+      const text = agenda
+        ? agendaLembreteWhatsApp({
+            nomeCorretor: row.user.name,
+            titulo: row.agendamento!.titulo,
+            quando: row.agendamento!.startsAt.toLocaleString('pt-BR', {
+              dateStyle: 'short',
+              timeStyle: 'short',
+              timeZone: 'America/Sao_Paulo',
+            }),
+            janela: agendaLembreteJanela(row.notificationType),
+            envolvidos: row.agendamento!.lead?.nome
+              ? `Lead: ${row.agendamento!.lead.nome}`
+              : null,
+            informativo: row.user.role === 'admin',
+          })
+        : leadWhatsappMessage({
+            nomeCorretor: row.user.name,
+            nomeLead: row.lead!.nome,
+            interesse: row.lead!.interesse,
+            origem: row.lead!.origem,
+          });
+      await this.api.sendText(sender, phone, text);
       await this.prisma.whatsappNotification.update({
         where: { id: row.id },
         data: {
@@ -320,6 +464,35 @@ export class EvolutionService implements OnModuleInit {
       take: 100,
     });
     for (const row of rows) void this.deliver(row.id);
+  }
+
+  private async ensurePhone(connection: {
+    id: string;
+    instanceName: string;
+    phoneNumber: string | null;
+  }): Promise<string | null> {
+    if (connection.phoneNumber) return connection.phoneNumber;
+    try {
+      const phone = await this.api.ownerPhone(connection.instanceName);
+      if (!phone) {
+        this.logger.warn(
+          `Número da instância ${connection.instanceName} não veio no fetchInstances.`,
+        );
+        return null;
+      }
+      await this.prisma.whatsappConnection.update({
+        where: { id: connection.id },
+        data: { phoneNumber: phone },
+      });
+      return phone;
+    } catch (error) {
+      this.logger.warn(
+        `Número da instância ${connection.instanceName} não lido: ${
+          error instanceof Error ? error.message : 'erro'
+        }`,
+      );
+      return null;
+    }
   }
 
   private async retryOrStop(id: string, attempts: number, message: string) {
@@ -374,6 +547,23 @@ export class EvolutionService implements OnModuleInit {
         'A conexão de WhatsApp ainda não está disponível neste servidor.',
       );
     }
+  }
+
+  private async waitForQr(instanceName: string): Promise<string | null> {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const payload = await this.api.connect(instanceName);
+      const image = readQrBase64(payload);
+      if (image) return image;
+      const code = readQrCode(payload);
+      if (code) return QRCode.toDataURL(code);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    this.logger.warn(`Evolution não devolveu QR Code para ${instanceName}.`);
+    return null;
+  }
+
+  private notifyInstanceName(): string {
+    return this.config.get<string>('EVOLUTION_NOTIFY_INSTANCE')?.trim() || 'zone-avisos';
   }
 
   private webhookUrl(): string | null {

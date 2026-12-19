@@ -22,6 +22,7 @@ import { MediaService } from '../media/media.service';
 import { TarefasService } from '../tarefas/tarefas.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
+import { calcularValorM2, metragemDoImovel } from '../common/utils/valor-m2';
 import {
   CAPTACAO_IMOVEL_TIPO_LABEL,
   CAPTACAO_MOTIVOS_PERDA,
@@ -98,6 +99,7 @@ const imovelInclude = {
       id: true,
       valorPretendido: true,
       funilEtapa: { select: { id: true, label: true, papel: true } },
+      responsavel: { select: { id: true, name: true } },
     },
     orderBy: { createdAt: 'desc' as const },
     take: 1,
@@ -342,11 +344,13 @@ export class CaptacaoService {
           dto.comodidadesCondominio,
         ),
         observacoes: dto.observacoes?.trim() ?? '',
+        valor: dto.valor,
+        iptu: dto.iptu,
+        valorCondominio: dto.valorCondominio,
       },
       include: imovelInclude,
     });
-    const ligado = await this.espelharNoCatalogo(created);
-    return this.exposeImovel(ligado);
+    return this.exposeImovel(created);
   }
 
   async updateImovel(id: string, dto: UpdateImovelDto, user: AuthenticatedUser) {
@@ -404,10 +408,15 @@ export class CaptacaoService {
         ...(dto.observacoes != null
           ? { observacoes: dto.observacoes.trim() }
           : {}),
+        ...(dto.valor !== undefined ? { valor: dto.valor } : {}),
+        ...(dto.iptu !== undefined ? { iptu: dto.iptu } : {}),
+        ...(dto.valorCondominio !== undefined
+          ? { valorCondominio: dto.valorCondominio }
+          : {}),
       },
       include: imovelInclude,
     });
-    const ligado = await this.espelharNoCatalogo(updated);
+    const ligado = await this.sincronizarCatalogoSeLigado(updated);
     return this.exposeImovel(ligado);
   }
 
@@ -561,7 +570,7 @@ export class CaptacaoService {
       },
       include: imovelInclude,
     });
-    const ligado = await this.espelharNoCatalogo(updated);
+    const ligado = await this.sincronizarCatalogoSeLigado(updated);
     return this.exposeImovel(ligado);
   }
 
@@ -618,6 +627,14 @@ export class CaptacaoService {
       imagemUrl: imagens[0]?.url ?? imovel.fotoUrl,
       imagens,
     };
+  }
+
+  /** Atualiza a ficha do catálogo só depois que a captação já entrou na lista de imóveis. */
+  private async sincronizarCatalogoSeLigado<
+    T extends { id: string; tenantId: string; empreendimentoId?: string | null },
+  >(imovel: T): Promise<T> {
+    if (!imovel.empreendimentoId) return imovel;
+    return this.espelharNoCatalogo(imovel);
   }
 
   private async espelharNoCatalogo<T extends { id: string; tenantId: string; empreendimentoId?: string | null }>(
@@ -1186,7 +1203,21 @@ export class CaptacaoService {
       area: toMoneyNumber(item.area as never),
       areaConstruida: toMoneyNumber(item.areaConstruida as never),
       titulo: imovelTitulo(item),
-      valor: toMoneyNumber(ultima?.valorPretendido as never),
+      valor:
+        item.valor != null
+          ? toMoneyNumber(item.valor as never)
+          : toMoneyNumber(ultima?.valorPretendido as never),
+      valorM2: calcularValorM2(
+        item.valor != null
+          ? toMoneyNumber(item.valor as never)
+          : toMoneyNumber(ultima?.valorPretendido as never),
+        metragemDoImovel(
+          toMoneyNumber(item.area as never),
+          toMoneyNumber(item.areaConstruida as never),
+        ),
+      ),
+      iptu: toMoneyNumber(item.iptu as never),
+      valorCondominio: toMoneyNumber(item.valorCondominio as never),
       captacao: ultima
         ? {
             id: ultima.id,
@@ -1718,6 +1749,13 @@ export class CaptacaoService {
     if (!item) return;
     const preco =
       toMoneyNumber(item.valorAvaliacao) ?? toMoneyNumber(item.valorPretendido);
+    const noCatalogo = await this.espelharNoCatalogo(item.imovel);
+    if (preco != null && noCatalogo.empreendimentoId) {
+      await this.prisma.empreendimento.update({
+        where: { id: noCatalogo.empreendimentoId },
+        data: { valorReferencia: preco },
+      });
+    }
     if (item.imovel.vendaUsado) {
       if (preco != null && item.imovel.vendaUsado.precoVenda == null) {
         await this.prisma.vendaUsado.update({

@@ -18,6 +18,11 @@ export class UpdateTenantOperationModulesDto {
   @IsBoolean()
   parcerias?: boolean;
 
+  /** Módulo de RH. Nasce ligado. */
+  @IsOptional()
+  @IsBoolean()
+  rh?: boolean;
+
   /** Oculta Clientes e Funil de Clientes do menu (telas continuam acessíveis). */
   @IsOptional()
   @IsBoolean()
@@ -52,4 +57,14 @@ export class UpdateTenantOperationModulesDto {
   @IsOptional()
   @IsBoolean()
   fichaAnaliseGuiada?: boolean;
+
+  /** Análise, aprovação e venda no funil, sem ficha de documentação. */
+  @IsOptional()
+  @IsBoolean()
+  vendaDiretaFunil?: boolean;
+
+  /** Base compartilhada de leads frios. Desligada por padrão. */
+  @IsOptional()
+  @IsBoolean()
+  leadsFrios?: boolean;
 }

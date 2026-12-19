@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import {
   InteresseUsadoStatus,
   UserStatus,
@@ -40,9 +41,28 @@ const visitaInclude = {
   responsavel: { select: { id: true, name: true } },
 } as const;
 
+function fichaProposta(
+  value?: Record<string, string>,
+): Prisma.InputJsonValue | undefined {
+  if (!value) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== 'string') continue;
+    const texto = item.trim().slice(0, 500);
+    if (texto) out[key.slice(0, 40)] = texto;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 const propostaInclude = {
   interessado: { select: { id: true, nome: true, telefone: true } },
-  responsavel: { select: { id: true, name: true } },
+  responsavel: {
+    select: {
+      id: true,
+      name: true,
+      equipe: { select: { id: true, name: true } },
+    },
+  },
   negociacao: {
     include: {
       movimentos: {
@@ -122,13 +142,15 @@ export class VendaUsadoFluxoService {
       });
       return rows.map((row) => ({
         ...this.exposeProposta(row),
-        vendaUsado: {
-          ...row.vendaUsado,
-          imovel: {
-            ...row.vendaUsado.imovel,
-            titulo: imovelTitulo(row.vendaUsado.imovel),
-          },
-        },
+        vendaUsado: row.vendaUsado
+          ? {
+              ...row.vendaUsado,
+              imovel: {
+                ...row.vendaUsado.imovel,
+                titulo: imovelTitulo(row.vendaUsado.imovel),
+              },
+            }
+          : null,
       }));
     } catch {
       return [];
@@ -304,19 +326,21 @@ export class VendaUsadoFluxoService {
   }
 
   async createProposta(
-    vendaId: string,
+    vendaId: string | null,
     dto: CreatePropostaUsadoDto,
     user: AuthenticatedUser,
   ) {
     const tenantId = requireTenantId(user);
-    const venda = await this.requireVenda(vendaId, tenantId);
-    this.assertComercializavel(venda.status);
+    const venda = vendaId ? await this.requireVenda(vendaId, tenantId) : null;
+    if (venda) this.assertComercializavel(venda.status);
     if (!(dto.valor > 0)) {
       throw new BadRequestException('O valor da proposta deve ser maior que zero.');
     }
     const interessado = await this.requireInteressado(dto.interessadoId, tenantId);
     await this.requireResponsavel(dto.responsavelId, tenantId);
-    await this.ensureVinculo(tenantId, vendaId, interessado.id, user);
+    if (vendaId) {
+      await this.ensureVinculo(tenantId, vendaId, interessado.id, user);
+    }
 
     const created = await this.prisma.$transaction(async (tx) => {
       const proposta = await tx.vendaUsadoProposta.create({
@@ -329,6 +353,7 @@ export class VendaUsadoFluxoService {
           entrada: dto.entrada,
           valorFinanciamento: dto.valorFinanciamento,
           observacoes: dto.observacoes?.trim() ?? '',
+          ficha: fichaProposta(dto.ficha),
         },
       });
       const negociacao = await tx.vendaUsadoNegociacao.create({
@@ -350,17 +375,27 @@ export class VendaUsadoFluxoService {
           responsavelId: dto.responsavelId,
         },
       });
-      await tx.vendaUsadoHistorico.create({
-        data: {
-          tenantId,
-          vendaUsadoId: vendaId,
-          tipo: VendaUsadoHistoricoTipo.proposta,
-          texto: `${user.name} criou proposta de ${interessado.nome} no valor de ${formatBrlHistorico(dto.valor)}.`,
-          autorId: user.id,
-        },
-      });
+      if (vendaId) {
+        await tx.vendaUsadoHistorico.create({
+          data: {
+            tenantId,
+            vendaUsadoId: vendaId,
+            tipo: VendaUsadoHistoricoTipo.proposta,
+            texto: `${user.name} criou proposta de ${interessado.nome} no valor de ${formatBrlHistorico(dto.valor)}.`,
+            autorId: user.id,
+          },
+        });
+      }
       return proposta.id;
     });
+    if (!vendaId) {
+      const item = await this.prisma.vendaUsadoProposta.findFirst({
+        where: { id: created, tenantId },
+        include: propostaInclude,
+      });
+      if (!item) throw new NotFoundException('Proposta não encontrada.');
+      return { ...this.exposeProposta(item), vendaUsado: null };
+    }
     return this.getProposta(vendaId, created, user);
   }
 

@@ -33,6 +33,13 @@ export class CreateComissaoDto extends PremiacaoComissaoDto {
   @Max(100)
   percentualTributos!: number;
 
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  percentualIss?: number;
+
   @Type(() => Number)
   @IsNumber()
   @Min(0)
@@ -65,4 +72,8 @@ export class CreateComissaoDto extends PremiacaoComissaoDto {
   @IsString()
   @MaxLength(2000)
   observacao?: string;
+
+  @IsOptional()
+  @IsUUID()
+  notaFiscalId?: string;
 }

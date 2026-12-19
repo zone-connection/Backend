@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -43,10 +44,13 @@ import { requireTenantId } from '../common/utils/tenant';
 import {
   hasAnyUserModule,
   sanitizeUserPermissions,
+  storedModuleEnabled,
 } from '../common/utils/user-permissions';
 import { AgendaService } from '../agenda/agenda.service';
+import { contarVisitasEReunioes } from '../metas/visitas-reunioes';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { FunisService } from '../funis/funis.service';
+import { MetasService } from '../metas/metas.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   janelaPeriodoBrasil,
@@ -235,6 +239,7 @@ export class DashboardService {
     private readonly agendaService: AgendaService,
     private readonly teamScope: TeamScopeService,
     private readonly funis: FunisService,
+    private readonly metas: MetasService,
   ) {}
 
   async resumoCorretor(requester: AuthenticatedUser) {
@@ -257,7 +262,12 @@ export class DashboardService {
     );
     const inicioAmanha = new Date(inicioHoje.getTime() + 24 * 60 * 60 * 1000);
     const funilComercial = await this.funis.ensureTenantHasFunil(tenantId);
-    const leadWhere = { tenantId, corretorId: requester.id, perdidoAt: null };
+    const leadWhere = {
+      tenantId,
+      corretorId: requester.id,
+      perdidoAt: null,
+      baseFria: false,
+    };
     const docWhereCorretor = {
       tenantId,
       ...documentacaoVinculadaAoCorretorWhere(requester.id),
@@ -270,8 +280,10 @@ export class DashboardService {
       funil,
       analises,
       documentacoes,
+      vgvMes,
       agendaHoje,
       comissao,
+      metasAtivas,
     ] = await Promise.all([
       this.prisma.lead.groupBy({
         by: ['tipo'],
@@ -303,6 +315,16 @@ export class DashboardService {
         where: docWhereCorretor,
         _count: { _all: true },
       }),
+      this.prisma.documentacao.aggregate({
+        where: {
+          AND: [
+            docWhereCorretor,
+            documentacaoVendaNoPeriodoWhere(periodoMes),
+            { OR: [status2VendidoWhere(), { vgv: { gt: 0 } }] },
+          ],
+        },
+        _sum: { vgv: true },
+      }),
       this.agendaService.list(
         {
           from: inicioHoje.toISOString(),
@@ -313,6 +335,25 @@ export class DashboardService {
       this.aggregateComissaoMes(tenantId, periodoMes, {
         papel: 'corretor',
         userId: requester.id,
+      }),
+      this.prisma.meta.findMany({
+        where: {
+          tenantId,
+          inicio: { lte: now },
+          fim: { gt: now },
+          corretorId: requester.id,
+        },
+        include: {
+          corretor: {
+            select: {
+              id: true,
+              name: true,
+              equipeId: true,
+              equipe: { select: { id: true, name: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
       }),
     ]);
 
@@ -331,6 +372,13 @@ export class DashboardService {
       : 0;
     const agendaAtiva = agendaHoje.filter(
       (item) => item.status !== 'cancelado',
+    );
+    const metasProgresso = await this.buildMetasProgress(
+      tenantId,
+      metasAtivas,
+    );
+    const metaPorId = new Map(
+      metasProgresso.corretores.map((item) => [item.id, item]),
     );
 
     return {
@@ -362,7 +410,7 @@ export class DashboardService {
         ),
         vendidos: countStatusVendido(documentacoes),
         emAndamento: countStatusAndamento(documentacoes),
-        vgvVendidoMes: 0,
+        vgvVendidoMes: vgvMes._sum.vgv ?? 0,
       },
       comissao,
       agenda: {
@@ -387,6 +435,99 @@ export class DashboardService {
               : 'pessoal',
         })),
       },
+      metas: metasAtivas.map((meta) => {
+        const progresso = metaPorId.get(meta.id);
+        const atual = progresso?.atual ?? 0;
+        const valorMeta = Number(meta.valor);
+        const percentual =
+          valorMeta === 0
+            ? 0
+            : Math.min(100, Math.round((atual / valorMeta) * 100));
+        return {
+          id: meta.id,
+          titulo: meta.titulo?.trim() || null,
+          tipo: meta.tipo,
+          periodo: meta.periodo,
+          escopo: meta.escopo,
+          valor: valorMeta,
+          atual,
+          percentual,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Recorta o escopo já autorizado às equipes pedidas.
+   * Sem ids, mantém a visão geral (incluindo pool sem equipe).
+   */
+  private async restringePorEquipes(
+    requester: AuthenticatedUser,
+    equipeIds: string[] | undefined,
+    corretorIds: string[] | null,
+    leadScope: Prisma.LeadWhereInput,
+  ): Promise<{
+    corretorIds: string[] | null;
+    leadScope: Prisma.LeadWhereInput;
+  }> {
+    const ids = [
+      ...new Set((equipeIds ?? []).map((id) => id.trim()).filter(Boolean)),
+    ];
+    if (ids.length === 0) return { corretorIds, leadScope };
+
+    const tenantId = requireTenantId(requester);
+    const equipes = await this.prisma.equipe.findMany({
+      where: {
+        tenantId,
+        id: { in: ids },
+        ...(requester.role === Role.gerente
+          ? { gerenteId: requester.id }
+          : {}),
+      },
+      select: {
+        id: true,
+        gerenteId: true,
+        membros: {
+          where: {
+            role: { in: [Role.corretor, Role.treinee] },
+            tenantId,
+          },
+          select: { id: true },
+        },
+      },
+    });
+    if (equipes.length === 0) {
+      throw new BadRequestException('Equipe não encontrada.');
+    }
+
+    const membros = [
+      ...new Set(
+        equipes.flatMap((equipe) => [
+          equipe.gerenteId,
+          ...equipe.membros.map((membro) => membro.id),
+        ]),
+      ),
+    ];
+    const filtrados = corretorIds
+      ? membros.filter((id) => corretorIds.includes(id))
+      : membros;
+    const equipeIdList = equipes.map((equipe) => equipe.id);
+
+    return {
+      corretorIds: filtrados,
+      leadScope: {
+        AND: [
+          leadScope,
+          {
+            OR: [
+              { equipeId: { in: equipeIdList } },
+              ...(filtrados.length > 0
+                ? [{ corretorId: { in: filtrados } }]
+                : []),
+            ],
+          },
+        ],
+      },
     };
   }
 
@@ -398,6 +539,7 @@ export class DashboardService {
       origem?: string;
       operacao?: 'lancamento' | 'usado' | 'captacao';
       granularidade?: PeriodoGranularidade;
+      equipeIds?: string[];
     } = {},
   ) {
     await this.assertDashboardGerencial(requester, [
@@ -406,6 +548,7 @@ export class DashboardService {
     ]);
 
     const tenantId = requireTenantId(requester);
+    await this.metas.materializar(tenantId);
     const windows = janelasBrasil({
       mes: filtros.mes,
       ano: filtros.ano,
@@ -423,8 +566,17 @@ export class DashboardService {
       windows.agora.getTime() - diasParado * 24 * 60 * 60 * 1000,
     );
 
-    const corretorIds = await this.teamScope.getVisibleCorretorIds(requester);
-    const leadScope = await this.teamScope.leadScope(requester);
+    const visiveis = await this.teamScope.getVisibleCorretorIds(requester);
+    const escopoBase = await this.teamScope.leadScope(requester);
+    const restrito = await this.restringePorEquipes(
+      requester,
+      filtros.equipeIds,
+      visiveis,
+      escopoBase,
+    );
+    const corretorIds = restrito.corretorIds;
+    const leadScope = restrito.leadScope;
+    const filtraEquipe = Boolean(filtros.equipeIds?.length);
     const comissaoPapel = isCorretorLike(requester.role)
       ? 'corretor'
       : requester.role === Role.gerente
@@ -434,11 +586,14 @@ export class DashboardService {
     const leadAtivoWhere: Prisma.LeadWhereInput = {
       ...leadScope,
       perdidoAt: null,
+      baseFria: false,
       ...origemWhere,
     };
     const leadCriadoWhere = (periodo: Periodo): Prisma.LeadWhereInput => ({
       ...leadScope,
       tipo: ContatoTipo.lead,
+      baseFria: false,
+      origemBaseFria: false,
       perdidoAt: null,
       createdAt: { gte: periodo.inicio, lt: periodo.fim },
       ...origemWhere,
@@ -517,6 +672,9 @@ export class DashboardService {
       metasAtivas,
       comissaoMes,
       comissaoMesAnt,
+      friosTotal,
+      friosEntraramMes,
+      friosSairam,
     ] = await Promise.all([
       this.prisma.lead.groupBy({
         by: ['stage'],
@@ -542,6 +700,7 @@ export class DashboardService {
           ...leadScope,
           tipo: ContatoTipo.lead,
           perdidoAt: null,
+          baseFria: false,
           corretorId: null,
           ...(requester.role === Role.gerente ? {} : { equipeId: null }),
           ...origemWhere,
@@ -681,11 +840,15 @@ export class DashboardService {
           inicio: { lte: windows.agora },
           fim: { gt: windows.agora },
           periodo: MetaPeriodo.mensal,
-          ...(corretorIds
+          ...(corretorIds || filtraEquipe
             ? {
                 OR: [
-                  { escopo: MetaEscopo.imobiliaria },
-                  { corretorId: { in: corretorIds } },
+                  ...(filtraEquipe
+                    ? []
+                    : [{ escopo: MetaEscopo.imobiliaria }]),
+                  corretorIds
+                    ? { corretorId: { in: corretorIds } }
+                    : { escopo: MetaEscopo.corretor },
                 ],
               }
             : {}),
@@ -713,6 +876,40 @@ export class DashboardService {
         corretorIds,
         ...(documentoOrigem ? { documentoOrigem } : {}),
       }),
+      requester.tenantModules?.leadsFrios === true
+        ? this.prisma.lead.count({
+            where: {
+              ...leadScope,
+              tipo: ContatoTipo.lead,
+              perdidoAt: null,
+              baseFria: true,
+              ...origemWhere,
+            },
+          })
+        : Promise.resolve(0),
+      requester.tenantModules?.leadsFrios === true
+        ? this.prisma.lead.count({
+            where: {
+              ...leadScope,
+              tipo: ContatoTipo.lead,
+              perdidoAt: null,
+              baseFria: true,
+              baseFriaEm: { gte: mesAtual.inicio, lt: mesAtual.fim },
+              ...origemWhere,
+            },
+          })
+        : Promise.resolve(0),
+      requester.tenantModules?.leadsFrios === true
+        ? this.prisma.lead.count({
+            where: {
+              ...leadScope,
+              tipo: ContatoTipo.lead,
+              baseFria: false,
+              origemBaseFria: true,
+              ...origemWhere,
+            },
+          })
+        : Promise.resolve(0),
     ]);
 
     const motivosAntMap = new Map(
@@ -881,6 +1078,14 @@ export class DashboardService {
             semana: mostrarSnapshotAtual ? entradasSemana : 0,
             mes: metric(entradasMes, entradasMesAnt),
           },
+      leadsFrios:
+        requester.tenantModules?.leadsFrios === true
+          ? {
+              total: friosTotal,
+              entraramMes: friosEntraramMes,
+              sairam: friosSairam,
+            }
+          : null,
       funil: vistaUsados
         ? funil.map((item) => ({ etapa: item.stage, total: 0 }))
         : mostrarSnapshotAtual
@@ -1703,6 +1908,7 @@ export class DashboardService {
     const empty = {
       totais: new Map<string, number>(),
       aprovacoes: new Map<string, number>(),
+      reprovacoes: new Map<string, number>(),
     };
     if (ids.length === 0) return empty;
     const rows = await this.prisma.documentacao.findMany({
@@ -1723,6 +1929,7 @@ export class DashboardService {
     });
     const totais = new Map<string, number>();
     const aprovacoes = new Map<string, number>();
+    const reprovacoes = new Map<string, number>();
     const idSet = new Set(ids);
     for (const row of rows) {
       const credited =
@@ -1736,8 +1943,11 @@ export class DashboardService {
       if (documentacaoPipelineStatusKey(row.status1) === 'aprovadas') {
         aprovacoes.set(credited, (aprovacoes.get(credited) ?? 0) + 1);
       }
+      if (documentacaoPipelineStatusKey(row.status1) === 'reprovadas') {
+        reprovacoes.set(credited, (reprovacoes.get(credited) ?? 0) + 1);
+      }
     }
-    return { totais, aprovacoes };
+    return { totais, aprovacoes, reprovacoes };
   }
 
   private async buildRanking(
@@ -1901,7 +2111,7 @@ export class DashboardService {
     metas: Array<{
       id: string;
       tipo: MetaTipo;
-      valor: number;
+      valor: number | { toNumber(): number };
       inicio: Date;
       fim: Date;
       corretorId: string | null;
@@ -1917,6 +2127,9 @@ export class DashboardService {
       vendas: 'Vendas',
       documentacoes: 'Documentações',
       vgv: 'VGV',
+      leads: 'Leads',
+      ligacoes: 'Ligações',
+      agendamentos: 'Agendamentos',
     };
 
     const corretorItems = await Promise.all(
@@ -1926,7 +2139,33 @@ export class DashboardService {
           const corretorId = meta.corretorId!;
           const corretor = meta.corretor!;
           let atual = 0;
-          if (meta.tipo === MetaTipo.documentacoes) {
+          if (meta.tipo === MetaTipo.leads) {
+            atual = await this.prisma.lead.count({
+              where: {
+                tenantId,
+                tipo: 'lead',
+                corretorId,
+                createdAt: { gte: meta.inicio, lt: meta.fim },
+              },
+            });
+          } else if (meta.tipo === MetaTipo.ligacoes) {
+            atual = await this.prisma.triagemEvent.count({
+              where: {
+                tipo: 'ligacao',
+                autorId: corretorId,
+                createdAt: { gte: meta.inicio, lt: meta.fim },
+                lead: { tenantId },
+              },
+            });
+          } else if (meta.tipo === MetaTipo.agendamentos) {
+            atual = await contarVisitasEReunioes(
+              this.prisma,
+              tenantId,
+              meta.inicio,
+              meta.fim,
+              [corretorId],
+            );
+          } else if (meta.tipo === MetaTipo.documentacoes) {
             atual = await this.prisma.documentacao.count({
               where: {
                 tenantId,
@@ -1946,12 +2185,14 @@ export class DashboardService {
                 ? (agg.vendas.get(corretorId) ?? 0)
                 : (agg.vgv.get(corretorId) ?? 0);
           }
+          const valor = Number(meta.valor);
           return {
             id: meta.id,
             tipo: meta.tipo,
-            valor: meta.valor,
+            valor,
             atual,
-            percentual: Math.min(100, Math.round((atual / meta.valor) * 100)),
+            percentual:
+              valor <= 0 ? 0 : Math.min(100, Math.round((atual / valor) * 100)),
             corretorId,
             corretorNome: corretor.name,
             equipeId: corretor.equipeId,
@@ -1965,7 +2206,31 @@ export class DashboardService {
         .filter((meta) => !meta.corretorId)
         .map(async (meta) => {
           let atual = 0;
-          if (meta.tipo === MetaTipo.documentacoes) {
+          if (meta.tipo === MetaTipo.leads) {
+            atual = await this.prisma.lead.count({
+              where: {
+                tenantId,
+                tipo: 'lead',
+                createdAt: { gte: meta.inicio, lt: meta.fim },
+              },
+            });
+          } else if (meta.tipo === MetaTipo.ligacoes) {
+            atual = await this.prisma.triagemEvent.count({
+              where: {
+                tipo: 'ligacao',
+                createdAt: { gte: meta.inicio, lt: meta.fim },
+                lead: { tenantId },
+              },
+            });
+          } else if (meta.tipo === MetaTipo.agendamentos) {
+            atual = await contarVisitasEReunioes(
+              this.prisma,
+              tenantId,
+              meta.inicio,
+              meta.fim,
+              null,
+            );
+          } else if (meta.tipo === MetaTipo.documentacoes) {
             atual = await this.prisma.documentacao.count({
               where: {
                 tenantId,
@@ -1995,12 +2260,16 @@ export class DashboardService {
               else atual += Number(doc.vgv ?? 0);
             }
           }
+          const valorMeta = Number(meta.valor);
           return {
             id: meta.id,
             tipo: meta.tipo,
-            valor: meta.valor,
+            valor: valorMeta,
             atual,
-            percentual: Math.min(100, Math.round((atual / meta.valor) * 100)),
+            percentual:
+              valorMeta <= 0
+                ? 0
+                : Math.min(100, Math.round((atual / valorMeta) * 100)),
             corretorId: meta.id,
             corretorNome: tipoLabel[meta.tipo] ?? meta.tipo,
             equipeId: null as string | null,
@@ -2013,13 +2282,21 @@ export class DashboardService {
 
     const porEquipe = new Map<
       string,
-      { equipeId: string; nome: string; meta: number; atual: number }
+      {
+        equipeId: string;
+        nome: string;
+        meta: number;
+        atual: number;
+        tipos: Set<string>;
+      }
     >();
     let metaImob = 0;
     let atualImob = 0;
+    const tiposImob = new Set<string>();
     for (const item of items) {
       metaImob += item.valor;
       atualImob += item.atual;
+      tiposImob.add(item.tipo);
       if (!item.equipeId && item.corretorId === item.id) {
         // Meta de imobiliária/solo — entra só no consolidado.
         continue;
@@ -2031,22 +2308,32 @@ export class DashboardService {
         nome,
         meta: 0,
         atual: 0,
+        tipos: new Set<string>(),
       };
       cur.meta += item.valor;
       cur.atual += item.atual;
+      cur.tipos.add(item.tipo);
       porEquipe.set(key, cur);
     }
+
+    const tipoUnico = (tipos: Set<string>) =>
+      tipos.size === 1 ? [...tipos][0] : null;
 
     return {
       corretores: items,
       equipes: [...porEquipe.values()].map((e) => ({
-        ...e,
+        equipeId: e.equipeId,
+        nome: e.nome,
+        meta: e.meta,
+        atual: e.atual,
+        tipo: tipoUnico(e.tipos),
         percentual:
           e.meta === 0 ? 0 : Math.min(100, Math.round((e.atual / e.meta) * 100)),
       })),
       imobiliaria: {
         meta: metaImob,
         atual: atualImob,
+        tipo: tipoUnico(tiposImob),
         percentual:
           metaImob === 0
             ? 0
@@ -2221,6 +2508,7 @@ export class DashboardService {
     ]);
 
     const tenantId = requireTenantId(requester);
+    await this.metas.materializar(tenantId);
     const { mesAtual, mesAnterior, agora } = janelasBrasil({
       mes: filtros.mes,
       ano: filtros.ano,
@@ -2231,11 +2519,13 @@ export class DashboardService {
     });
     const origem = filtros.origem?.trim() || undefined;
     const origemWhere = origem ? { origem } : {};
-    const corretorIds = await this.teamScope.getVisibleCorretorIds(requester);
+    const corretorIds = await this.idsDoRanking(requester);
     const taxaConversao = (vendas: number, documentacoes: number) =>
       documentacoes === 0
         ? 0
         : Number(((vendas / documentacoes) * 100).toFixed(1));
+    const taxaSobreLeads = (parte: number, leads: number) =>
+      leads === 0 ? 0 : Number(((parte / leads) * 100).toFixed(1));
 
     const [corretores, equipes, metasAtivas] = await Promise.all([
       this.prisma.user.findMany({
@@ -2431,6 +2721,8 @@ export class DashboardService {
     const docsAntMap = docsMesAnt.totais;
     const aprovMap = docsMes.aprovacoes;
     const aprovAntMap = docsMesAnt.aprovacoes;
+    const reprovMap = docsMes.reprovacoes;
+    const reprovAntMap = docsMesAnt.reprovacoes;
     const vendasMap = vendasAtualAgg.vendas;
     const vendasAntMap = vendasAnteriorAgg.vendas;
     const vgvMap = vendasAtualAgg.vgv;
@@ -2459,10 +2751,17 @@ export class DashboardService {
         const documentacoesAnt = docsAntMap.get(c.id) ?? 0;
         const aprovacoes = aprovMap.get(c.id) ?? 0;
         const aprovacoesAnt = aprovAntMap.get(c.id) ?? 0;
-        const taxa = taxaConversao(vendas, documentacoes);
-        const taxaAnt = taxaConversao(vendasAnt, documentacoesAnt);
-        const taxaAprovacao = taxaConversao(vendas, aprovacoes);
-        const taxaAprovacaoAnt = taxaConversao(vendasAnt, aprovacoesAnt);
+        const reprovacoes = reprovMap.get(c.id) ?? 0;
+        const reprovacoesAnt = reprovAntMap.get(c.id) ?? 0;
+        const taxa = taxaSobreLeads(vendas, entradas);
+        const taxaAnt = taxaSobreLeads(vendasAnt, entradasAnt);
+        const taxaDocumentacao = taxaSobreLeads(documentacoes, entradas);
+        const taxaDocumentacaoAnt = taxaSobreLeads(
+          documentacoesAnt,
+          entradasAnt,
+        );
+        const taxaReprovacao = taxaSobreLeads(reprovacoes, entradas);
+        const taxaReprovacaoAnt = taxaSobreLeads(reprovacoesAnt, entradasAnt);
         return {
           corretorId: c.id,
           nome: c.name,
@@ -2476,10 +2775,13 @@ export class DashboardService {
           documentacoes,
           aprovacoes,
           aprovacoesAnt,
+          reprovacoes,
+          reprovacoesAnt,
           vendas: metric(vendas, vendasAnt),
           vgv: metric(vgvMap.get(c.id) ?? 0, vgvAntMap.get(c.id) ?? 0),
           taxaConversao: metric(taxa, taxaAnt),
-          taxaAprovacao: metric(taxaAprovacao, taxaAprovacaoAnt),
+          taxaDocumentacao: metric(taxaDocumentacao, taxaDocumentacaoAnt),
+          taxaReprovacao: metric(taxaReprovacao, taxaReprovacaoAnt),
           perdidos: perdidosMap.get(c.id) ?? 0,
           meta: metaByCorretor.get(c.id) ?? null,
         };
@@ -2519,6 +2821,7 @@ export class DashboardService {
         acc.entradas += r.entradas.valor || 0;
         acc.documentacoes += r.documentacoes || 0;
         acc.aprovacoes += r.aprovacoes || 0;
+        acc.reprovacoes += r.reprovacoes || 0;
         acc.vendas += r.vendas.valor || 0;
         acc.vgv += r.vgv.valor || 0;
         acc.visitas += r.visitas || 0;
@@ -2529,6 +2832,7 @@ export class DashboardService {
         entradas: 0,
         documentacoes: 0,
         aprovacoes: 0,
+        reprovacoes: 0,
         vendas: 0,
         vgv: 0,
         visitas: 0,
@@ -2601,8 +2905,10 @@ export class DashboardService {
       },
       totais: {
         ...totais,
-        taxaConversao: taxaConversao(totais.vendas, totais.documentacoes),
-        taxaAprovacao: taxaConversao(totais.vendas, totais.aprovacoes),
+        taxaConversao: taxaSobreLeads(totais.vendas, totais.entradas),
+        taxaDocumentacao: taxaSobreLeads(totais.documentacoes, totais.entradas),
+        taxaReprovacao: taxaSobreLeads(totais.reprovacoes, totais.entradas),
+        taxaAprovacao: taxaSobreLeads(totais.vendas, totais.aprovacoes),
         corretores: rankingCorretores.length,
         gerentes: rankingGerentes.length,
       },
@@ -2641,7 +2947,7 @@ export class DashboardService {
       de: filtros.de,
       ate: filtros.ate,
     });
-    const corretorIds = await this.teamScope.getVisibleCorretorIds(requester);
+    const corretorIds = await this.idsDoRanking(requester);
     const corretores = await this.prisma.user.findMany({
       where: {
         tenantId,
@@ -2947,6 +3253,7 @@ export class DashboardService {
       operacao?: 'lancamento' | 'usado' | 'captacao';
       granularidade?: PeriodoGranularidade;
       recorte?: 'hoje' | 'semana' | 'mes' | 'vgv';
+      equipeIds?: string[];
     } = {},
   ) {
     await this.assertDashboardGerencial(requester, [
@@ -2966,8 +3273,16 @@ export class DashboardService {
       filtros.operacao === 'lancamento' || filtros.operacao === 'usado'
         ? filtros.operacao
         : undefined;
-    const corretorIds = await this.teamScope.getVisibleCorretorIds(requester);
-    const leadScope = await this.teamScope.leadScope(requester);
+    const visiveis = await this.teamScope.getVisibleCorretorIds(requester);
+    const escopoBase = await this.teamScope.leadScope(requester);
+    const restrito = await this.restringePorEquipes(
+      requester,
+      filtros.equipeIds,
+      visiveis,
+      escopoBase,
+    );
+    const corretorIds = restrito.corretorIds;
+    const leadScope = restrito.leadScope;
 
     if (recorte !== 'vgv') {
       const periodo =
@@ -3078,6 +3393,21 @@ export class DashboardService {
         })),
       ],
     };
+  }
+
+  /** Ranking com a permissão vê a imobiliária inteira, como o admin. */
+  private async idsDoRanking(
+    requester: AuthenticatedUser,
+  ): Promise<string[] | null> {
+    const ids = await this.teamScope.getVisibleCorretorIds(requester);
+    if (
+      ids &&
+      requester.role !== Role.gerente &&
+      storedModuleEnabled(requester.permissions, 'corretores')
+    ) {
+      return null;
+    }
+    return ids;
   }
 
   private async assertDashboardGerencial(

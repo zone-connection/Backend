@@ -5,25 +5,20 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { OzapApiClient } from '../ozap/ozap-api.client';
 import {
-  MailerService,
-  resolveNotifyEmail,
-} from '../mailer/mailer.service';
-import {
-  DEFAULT_BRAND_LOGO_URL,
   equipePoolCopy,
-  formatLeadEmailHtml,
   formatLeadWhatsApp,
   leadAtribuidoCopy,
   leadChegouWhatsApp,
   leadCrmPath,
   leadLoteCopy,
   leadPoolCopy,
+  reengajamentoWhatsApp,
   DEFAULT_CRM_ORIGIN,
-  pickPublicFrontendUrl,
   type LeadNotifySnapshot,
 } from './lead-notify.messages';
 import { isPhoneOwnedByAnotherTenant } from './lead-notify-phone';
 import { phonesOwnedByOtherTenants } from '../ozap/ozap-other-tenant';
+import { toWhatsAppChatId } from '../common/utils/phone';
 import { EvolutionService } from '../evolution/evolution.service';
 
 @Injectable()
@@ -34,7 +29,6 @@ export class LeadNotifyService {
     private readonly prisma: PrismaService,
     private readonly notificacoes: NotificacoesService,
     private readonly ozapApi: OzapApiClient,
-    private readonly mailer: MailerService,
     private readonly config: ConfigService,
     private readonly evolution: EvolutionService,
   ) {}
@@ -64,7 +58,6 @@ export class LeadNotifyService {
           tenantId: params.tenantId,
           userId: params.lead.corretorId,
           lead: params.lead,
-          whatsappPessoal: true,
         });
         return;
       }
@@ -84,43 +77,77 @@ export class LeadNotifyService {
     }
   }
 
+  /** Nova inscrição de campanha em lead já cadastrado. Não redistribui. */
+  async notifyReengajamento(params: {
+    tenantId: string;
+    userId: string;
+    leadId: string;
+    nome: string;
+    campanha: string;
+    perdido: boolean;
+  }): Promise<void> {
+    const text = reengajamentoWhatsApp({
+      nome: params.nome,
+      campanha: params.campanha,
+      perdido: params.perdido,
+    });
+    const titulo = 'Novo interesse de lead';
+    try {
+      await this.notificacoes.createLeadAtribuido({
+        userId: params.userId,
+        leadId: params.leadId,
+        titulo,
+        corpo: `${params.nome} · ${params.campanha}`,
+        eventoChave: `lead_reengajamento:${params.leadId}:${params.campanha}:${Date.now()}`,
+      });
+      await this.tryWhatsApp({
+        tenantId: params.tenantId,
+        userId: params.userId,
+        text,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Falha ao notificar reengajamento do lead ${params.leadId}: ${
+          error instanceof Error ? error.message : 'erro'
+        }`,
+      );
+    }
+  }
+
   async notifyAssigned(params: {
     tenantId: string;
     userId: string;
     lead: LeadNotifySnapshot;
-    /** Roleta e saída de carteira avisam no sino/WhatsApp, sem e-mail. */
+    /** Quando verdadeiro, o e-mail fica de fora. Atribuição sempre envia. */
     skipEmail?: boolean;
-    /** Só a primeira entrega ao corretor. Transferência e roleta ficam de fora. */
-    whatsappPessoal?: boolean;
   }): Promise<void> {
     const copy = leadAtribuidoCopy(params.lead);
-    await this.notificacoes.createLeadAtribuido({
-      userId: params.userId,
-      leadId: params.lead.id,
-      titulo: copy.titulo,
-      corpo: copy.corpo,
-      eventoChave: `lead_atribuido:${params.lead.id}`,
-    });
-    if (params.whatsappPessoal) {
-      void this.evolution.enqueueNewLead({
-        tenantId: params.tenantId,
-        userId: params.userId,
-        leadId: params.lead.id,
-      });
-    }
-    this.queueOutbound({
+    // WhatsApp do perfil sai antes do sino. Falha no sino não pode engolir o aviso da fila.
+    void this.evolution.enqueueNewLead({
       tenantId: params.tenantId,
       userId: params.userId,
-      subject: copy.titulo,
-      text: leadChegouWhatsApp(1),
-      email: params.skipEmail
-        ? null
-        : {
-            titulo: copy.whatsappTitulo,
-            lead: params.lead,
-            crmUrl: this.crmUrl(params.lead.id),
-          },
+      leadId: params.lead.id,
     });
+    await this.tryWhatsApp({
+      tenantId: params.tenantId,
+      userId: params.userId,
+      text: leadChegouWhatsApp(1),
+    });
+    try {
+      await this.notificacoes.createLeadAtribuido({
+        userId: params.userId,
+        leadId: params.lead.id,
+        titulo: copy.titulo,
+        corpo: copy.corpo,
+        eventoChave: `lead_atribuido:${params.lead.id}:${params.userId}:${Date.now()}`,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Sino de lead não gravado user=${params.userId}: ${
+          error instanceof Error ? error.message : 'erro'
+        }`,
+      );
+    }
   }
 
   async notifyAssignedBatch(params: {
@@ -130,22 +157,19 @@ export class LeadNotifyService {
     leadId?: string | null;
     leadIds?: string[];
     actorUserId?: string | null;
-    whatsappPessoal?: boolean;
   }): Promise<void> {
     if (params.quantidade <= 0 || params.userId === params.actorUserId) return;
-    if (params.whatsappPessoal) {
-      const ids = params.leadIds?.length
-        ? params.leadIds
-        : params.leadId
-          ? [params.leadId]
-          : [];
-      for (const leadId of ids) {
-        void this.evolution.enqueueNewLead({
-          tenantId: params.tenantId,
-          userId: params.userId,
-          leadId,
-        });
-      }
+    const ids = params.leadIds?.length
+      ? params.leadIds
+      : params.leadId
+        ? [params.leadId]
+        : [];
+    for (const leadId of ids) {
+      void this.evolution.enqueueNewLead({
+        tenantId: params.tenantId,
+        userId: params.userId,
+        leadId,
+      });
     }
     const copy = leadLoteCopy(params.quantidade);
     await this.notificacoes.createLeadAtribuido({
@@ -153,7 +177,7 @@ export class LeadNotifyService {
       leadId: params.leadId ?? null,
       titulo: copy.titulo,
       corpo: copy.corpo,
-      eventoChave: `lead_atribuido_lote:${params.userId}:${params.leadId ?? 'lote'}:${params.quantidade}`,
+      eventoChave: `lead_atribuido_lote:${params.userId}:${params.leadId ?? 'lote'}:${params.quantidade}:${Date.now()}`,
     });
     this.queueOutbound({
       tenantId: params.tenantId,
@@ -286,10 +310,10 @@ export class LeadNotifyService {
       crmUrl?: string | null;
     } | null;
   }) {
-    await Promise.allSettled([
-      this.tryWhatsApp(params),
-      params.email ? this.tryEmail({ ...params, email: params.email }) : Promise.resolve(),
-    ]);
+    // E-mail por lead estoura a cota mensal. Aviso fica no sino e no WhatsApp.
+    // E-mail operacional (criação de usuário, vencimentos, lembrete, leads atrasados)
+    // sai por outros fluxos.
+    await this.tryWhatsApp(params);
   }
 
   /** Instância da plataforma. O aviso não usa a conexão OZap do tenant. */
@@ -316,10 +340,15 @@ export class LeadNotifyService {
 
     const user = await this.prisma.user.findFirst({
       where: { id: params.userId, tenantId: params.tenantId },
-      select: { whatsapp: true, phone: true },
+      select: { whatsapp: true },
     });
-    const to = user?.whatsapp?.trim() || user?.phone?.trim() || '';
-    if (!to) return false;
+    const to = toWhatsAppChatId(user?.whatsapp ?? '') ?? '';
+    if (!to) {
+      this.logger.warn(
+        `WhatsApp ignorado user=${params.userId}: WhatsApp do perfil não cadastrado.`,
+      );
+      return false;
+    }
     if (await this.phoneBelongsToAnotherTenant(params.tenantId, to)) {
       this.logger.warn(
         `WhatsApp ignorado user=${params.userId}: número pertence a outra imobiliária.`,
@@ -343,62 +372,6 @@ export class LeadNotifyService {
       );
       return false;
     }
-  }
-
-  private async tryEmail(params: {
-    tenantId: string;
-    userId: string;
-    subject: string;
-    text: string;
-    email: {
-      titulo: string;
-      lead?: LeadNotifySnapshot | null;
-      extra?: string;
-      crmUrl?: string | null;
-    };
-  }) {
-    if (!this.mailer.isConfigured()) {
-      this.logger.warn(
-        `SMTP ausente — e-mail de lead não enviado user=${params.userId}.`,
-      );
-      return;
-    }
-
-    const [user, tenant] = await Promise.all([
-      this.prisma.user.findFirst({
-        where: { id: params.userId, tenantId: params.tenantId },
-        select: { email: true, notifyEmail: true },
-      }),
-      this.prisma.tenant.findUnique({
-        where: { id: params.tenantId },
-        select: { name: true, logoUrl: true },
-      }),
-    ]);
-    const to = resolveNotifyEmail(user ?? {});
-    if (!to) {
-      this.logger.warn(
-        `Usuário ${params.userId} sem e-mail válido (login/avisos) — e-mail não enviado.`,
-      );
-      return;
-    }
-
-    await this.mailer.sendText({
-      to,
-      subject: params.subject,
-      text: formatLeadWhatsApp({
-        titulo: params.email.titulo,
-        lead: params.email.lead,
-        extra: params.email.extra,
-        crmUrl: params.email.crmUrl,
-        includeTelefone: false,
-      }),
-      html: formatLeadEmailHtml({
-        ...params.email,
-        brandName: tenant?.name,
-        logoUrl: tenant?.logoUrl?.trim() || DEFAULT_BRAND_LOGO_URL,
-      }),
-    });
-    this.logger.log(`E-mail de lead enviado user=${params.userId} to=${to}`);
   }
 
   /**
@@ -429,11 +402,7 @@ export class LeadNotifyService {
   }
 
   private crmUrl(leadId?: string | null): string | null {
-    const base = pickPublicFrontendUrl(
-      this.config.get<string>('FRONTEND_URL'),
-      this.config.get<string>('CRM_PUBLIC_URL'),
-    );
-    return `${base}${leadCrmPath(leadId)}`;
+    return `${DEFAULT_CRM_ORIGIN}${leadCrmPath(leadId)}`;
   }
 
   /**

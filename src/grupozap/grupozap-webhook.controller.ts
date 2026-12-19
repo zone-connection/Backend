@@ -61,4 +61,18 @@ export class GrupoZapFeedController {
   feed(@Param('anuncianteId') anuncianteId: string) {
     return this.grupozap.renderFeed(anuncianteId);
   }
+
+  /**
+   * Canal Pro às vezes cadastra o feed XML no campo de leads.
+   * O GET continua sendo o anúncio; o POST recebe o contato como o webhook.
+   */
+  @Post(':anuncianteId')
+  @HttpCode(200)
+  @UseGuards(GrupoZapWebhookGuard)
+  receiveLeadOnFeedUrl(
+    @Param('anuncianteId') anuncianteId: string,
+    @Body() body: unknown,
+  ) {
+    return this.grupozap.handleLead(anuncianteId, body);
+  }
 }

@@ -68,6 +68,7 @@ const OPERACOES = [
   'imoveisUsados',
   'locacao',
   'parcerias',
+  'rh',
 ] as const;
 
 const ALL = [
@@ -98,13 +99,17 @@ export const MURAL_CHAVES_OPT_IN_KEY = 'muralChavesOptIn';
 /** Ao entrar na análise, a ficha de documentação nasce obrigatória. */
 export const FICHA_ANALISE_GUIADA_KEY = 'fichaAnaliseGuiada';
 
+/** Funil registra análise, aprovação e venda sem ficha de documentação. */
+export const VENDA_DIRETA_FUNIL_KEY = 'vendaDiretaFunil';
+
+/** Base de leads frios. Nasce desligada. */
+export const LEADS_FRIOS_KEY = 'leadsFrios';
+
 export function muralChavesTemOperacao(
   modules: Record<string, boolean> | null | undefined,
 ): boolean {
   return (
-    modules?.captacao === true ||
-    modules?.imoveisUsados === true ||
-    modules?.locacao === true
+    modules?.captacao === true || modules?.imoveisUsados === true
   );
 }
 
@@ -112,7 +117,9 @@ function withNavPrefs(
   normalized: Record<string, boolean>,
   raw: Record<string, boolean>,
 ): Record<string, boolean> {
-  // hideClientesNav era tenant-wide; o menu agora é preferência por usuário no frontend.
+  if (typeof raw[HIDE_CLIENTES_NAV_KEY] === 'boolean') {
+    normalized[HIDE_CLIENTES_NAV_KEY] = raw[HIDE_CLIENTES_NAV_KEY];
+  }
   if (typeof raw[ADMIN_VER_CLIENTES_CORRETOR_KEY] === 'boolean') {
     normalized[ADMIN_VER_CLIENTES_CORRETOR_KEY] =
       raw[ADMIN_VER_CLIENTES_CORRETOR_KEY];
@@ -135,6 +142,12 @@ function withNavPrefs(
   if (typeof raw[FICHA_ANALISE_GUIADA_KEY] === 'boolean') {
     normalized[FICHA_ANALISE_GUIADA_KEY] = raw[FICHA_ANALISE_GUIADA_KEY];
   }
+  if (typeof raw[VENDA_DIRETA_FUNIL_KEY] === 'boolean') {
+    normalized[VENDA_DIRETA_FUNIL_KEY] = raw[VENDA_DIRETA_FUNIL_KEY];
+  }
+  if (typeof raw[LEADS_FRIOS_KEY] === 'boolean') {
+    normalized[LEADS_FRIOS_KEY] = raw[LEADS_FRIOS_KEY];
+  }
   return normalized;
 }
 
@@ -152,6 +165,7 @@ const OPERACAO_DEFAULT: Record<(typeof OPERACOES)[number], boolean> = {
   imoveisUsados: false,
   locacao: false,
   parcerias: false,
+  rh: true,
 };
 
 function applyOperationDefaults(next: Record<string, boolean>) {
@@ -168,6 +182,7 @@ function applyOperationDefaults(next: Record<string, boolean>) {
 const SOLO_ENABLED = new Set<string>([
   'dashboard',
   'leads',
+  'leadsPerdidos',
   'funil',
   'agenda',
   'imoveis',
@@ -273,6 +288,8 @@ export function normalizeModulesForPlano(
     for (const k of OPERACOES) {
       if (k === 'comercial') {
         next[k] = true;
+      } else if (k === 'rh') {
+        next[k] = modules[k] !== false;
       } else {
         next[k] = modules[k] === true;
       }

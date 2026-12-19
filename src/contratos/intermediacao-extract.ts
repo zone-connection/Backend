@@ -137,7 +137,8 @@ export function extractIntermediacaoFields(rawText: string): {
 
   const rg = labeled(contratante, ['RG', 'Identidade']);
   if (rg) {
-    const rgNum = rg.match(/[\d.\-]+/)?.[0] ?? rg;
+    const rgTokens = rg.match(/[A-Z0-9][A-Z0-9.\-]*/gi) ?? [];
+    const rgNum = rgTokens.find((token) => /\d/.test(token)) ?? rgTokens[0] ?? rg;
     push(fields, field('contratanteRg', rgNum, 'media', rg));
     const orgao = rg.match(/\b([A-Z]{2,5}-?[A-Z]{2})\b/)?.[1];
     if (orgao) push(fields, field('contratanteRgOrgao', orgao, 'media', orgao));

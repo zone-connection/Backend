@@ -79,7 +79,6 @@ export function pickMetaRedirectUri(
     const wanted = `${origin}${CALLBACK_PATH}`;
     const match = allowed.find((uri) => uri === wanted);
     if (match) return match;
-    return wanted;
   }
 
   if (allowed.length === 0) {
@@ -88,9 +87,11 @@ export function pickMetaRedirectUri(
     );
   }
 
-  const production = allowed.find(
-    (uri) => !uri.includes('localhost') && !uri.includes('127.0.0.1'),
-  );
+  const production =
+    allowed.find((uri) => uri.startsWith('https://www.zoneconnection.com.br')) ??
+    allowed.find(
+      (uri) => !uri.includes('localhost') && !uri.includes('127.0.0.1'),
+    );
   return production ?? allowed[0];
 }
 

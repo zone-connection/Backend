@@ -1,4 +1,5 @@
 import type { StoredImage } from '../media/stored-image';
+import { calcularValorM2 } from '../common/utils/valor-m2';
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -167,7 +168,10 @@ export function extractTypologies(value: unknown) {
       banheiros: asInt(row.bathrooms) ?? asInt(row.bathroom),
       vagas: asInt(row.parking) ?? asInt(row.parking_spaces),
       valor: asInt(row.price) ?? asInt(row.min_price),
-      valorM2: asInt(row.price_per_m2) ?? asInt(row.price_m2),
+      valorM2: calcularValorM2(
+        asInt(row.price) ?? asInt(row.min_price),
+        asNumber(row.private_area) ?? asNumber(row.area) ?? asNumber(row.min_area),
+      ),
       pavimento: asString(row.floor) ?? asString(row.pavement),
       plantaUrl:
         httpsUrl(row.floor_plan) ??
@@ -195,10 +199,7 @@ export function mapBuildingVitrine(
     asInt(building.max_price) ?? asInt(building.max_price_brl);
   const minArea = asNumber(building.min_area);
   const maxArea = asNumber(building.max_area);
-  const valorM2 =
-    minPrice != null && minArea
-      ? Math.round(minPrice / minArea)
-      : asNumber(building.price_per_m2);
+  const valorM2 = calcularValorM2(minPrice, minArea);
   const launch =
     asString(building.launch_date) ?? asString(building.opening_date);
   const updated =

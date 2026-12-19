@@ -9,6 +9,8 @@ export type MappedMetaLead = {
   endereco: string | null;
   cep: string | null;
   renda: number | null;
+  /** Texto original quando o formulário manda uma faixa, não um valor único. */
+  rendaFaixa: string | null;
   tipoRenda: string | null;
   estadoCivil: string | null;
   cpf: string | null;
@@ -46,7 +48,18 @@ const NEIGH_HINTS = ['bairro', 'neighborhood', 'district'];
 const ADDRESS_HINTS = ['street_address', 'endereco', 'address', 'logradouro'];
 const ZIP_HINTS = ['zip_code', 'post_code', 'postal', 'cep'];
 const INCOME_HINTS = ['renda_mensal', 'renda', 'income', 'salary', 'salario'];
-const INCOME_TYPE_HINTS = ['tipo_de_renda', 'tipo_renda', 'profissao', 'occupation'];
+const INCOME_TYPE_HINTS = [
+  'tipo_de_renda',
+  'tipo_da_renda',
+  'tipo_renda',
+  'regime_de_trabalho',
+  'regime',
+  'profissao',
+  'ocupacao',
+  'occupation',
+  'vinculo',
+  'fonte_de_renda',
+];
 const MARITAL_HINTS = ['estado_civil', 'marital', 'civil'];
 const CPF_HINTS = ['cpf'];
 const RG_HINTS = ['rg', 'identidade'];
@@ -79,6 +92,49 @@ function hintMatch(key: string, hints: string[]) {
   return hints.some((hint) => key === hint || key.includes(hint));
 }
 
+/** "Tipo de renda" também contém "renda". Não pode virar valor de renda. */
+function isTipoRendaKey(key: string) {
+  if (hintMatch(key, INCOME_TYPE_HINTS)) return true;
+  return key.includes('tipo') && key.includes('renda');
+}
+
+function canonTipoRenda(raw: string | null) {
+  if (!raw?.trim()) return null;
+  const n = normalizeKey(raw);
+  if (n.includes('clt') || n.includes('assalari') || n.includes('carteira')) {
+    return 'CLT';
+  }
+  if (n.includes('autonom')) return 'Autônomo';
+  if (n.includes('empres')) return 'Empresário';
+  if (n.includes('public')) return 'Funcionário público';
+  if (n.includes('aposent')) return 'Aposentado';
+  if (n.includes('mista')) return 'Renda mista';
+  if (n === 'outro' || n === 'outros') return 'Outros';
+  return raw.trim().slice(0, 60);
+}
+
+function pickTipoRenda(byName: Map<string, string>) {
+  for (const [key, value] of byName) {
+    if (!isTipoRendaKey(key)) continue;
+    const canon = canonTipoRenda(value);
+    if (canon) return canon;
+  }
+  return null;
+}
+
+function pickIncome(byName: Map<string, string>) {
+  for (const hint of INCOME_HINTS) {
+    if (isTipoRendaKey(hint)) continue;
+    const exact = byName.get(hint);
+    if (exact) return exact;
+  }
+  for (const [key, value] of byName) {
+    if (isTipoRendaKey(key)) continue;
+    if (hintMatch(key, INCOME_HINTS) && value) return value;
+  }
+  return null;
+}
+
 function pickByHint(byName: Map<string, string>, hints: string[]) {
   for (const hint of hints) {
     const exact = byName.get(hint);
@@ -105,6 +161,13 @@ function parsePhone(raw: string | null) {
     digits = digits.slice(2);
   }
   if (digits.length > 11) digits = digits.slice(-11);
+  // Sem DDD: o lead digitou só o número local. Não inventar (00).
+  if (digits.length === 9) {
+    return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+  }
+  if (digits.length === 8) {
+    return `${digits.slice(0, 4)}-${digits.slice(4)}`;
+  }
   if (!/^\d{10,11}$/.test(digits)) return null;
   const ddd = digits.slice(0, 2);
   const local = digits.slice(2);
@@ -118,6 +181,23 @@ function parseMoney(raw: string | null) {
   const compact = raw.replace(/[^\d,.-]/g, '').replace(/\./g, '').replace(',', '.');
   const n = Number.parseInt(compact, 10);
   return Number.isFinite(n) && n > 0 && n <= 2_000_000_000 ? n : null;
+}
+
+/** Um valor vira número. Dois valores (ex.: "R$ 2.850 a R$ 4.700") ficam como faixa. */
+function parseIncome(raw: string | null): { renda: number | null; faixa: string | null } {
+  if (!raw?.trim()) return { renda: null, faixa: null };
+  const partes = raw.match(/\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?/g) ?? [];
+  const valores = partes
+    .map((parte) => parseMoney(parte))
+    .filter((n): n is number => n != null);
+  if (valores.length >= 2) {
+    const fmt = (n: number) => `R$ ${Math.trunc(n).toLocaleString('pt-BR')}`;
+    return {
+      renda: null,
+      faixa: `${fmt(valores[0]!)} a ${fmt(valores[1]!)}`.slice(0, 80),
+    };
+  }
+  return { renda: parseMoney(raw), faixa: null };
 }
 
 function parsePositiveInt(raw: string | null) {
@@ -209,7 +289,10 @@ export function mapMetaLeadFields(fields: MetaLeadField[]): MappedMetaLead {
     joined ||
     null;
 
+  const tipoRenda = pickTipoRenda(byName);
+  const income = parseIncome(pickIncome(byName));
   const extraTags: string[] = [];
+  if (income.faixa) extraTags.push(`Faixa de renda: ${income.faixa}`);
   for (const [key, value] of byName) {
     if (NAME_KEYS.has(key) || MAPPED_HINTS.some((hints) => hintMatch(key, hints))) {
       continue;
@@ -225,8 +308,9 @@ export function mapMetaLeadFields(fields: MetaLeadField[]): MappedMetaLead {
     bairro: pickByHint(byName, NEIGH_HINTS),
     endereco: pickByHint(byName, ADDRESS_HINTS),
     cep: parseCep(pickByHint(byName, ZIP_HINTS)),
-    renda: parseMoney(pickByHint(byName, INCOME_HINTS)),
-    tipoRenda: pickByHint(byName, INCOME_TYPE_HINTS),
+    renda: income.renda,
+    rendaFaixa: income.faixa,
+    tipoRenda,
     estadoCivil: pickByHint(byName, MARITAL_HINTS),
     cpf: parseCpf(pickByHint(byName, CPF_HINTS)) ?? scanCpf(byName),
     rg: pickByHint(byName, RG_HINTS),
@@ -253,6 +337,7 @@ export function emptyMappedMetaLead(partial: Partial<MappedMetaLead>): MappedMet
     endereco: null,
     cep: null,
     renda: null,
+    rendaFaixa: null,
     tipoRenda: null,
     estadoCivil: null,
     cpf: null,

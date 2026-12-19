@@ -18,9 +18,7 @@ import { AgendaModule } from './agenda/agenda.module';
 import { GoogleCalendarModule } from './google-calendar/google-calendar.module';
 import { TenantsModule } from './tenants/tenants.module';
 import { CaptacaoModule } from './captacao/captacao.module';
-import { ImoveisUsadosModule } from './imoveis-usados/imoveis-usados.module';
 import { PortalProprietarioModule } from './portal-proprietario/portal-proprietario.module';
-import { ParceriasModule } from './parcerias/parcerias.module';
 import { TarefasModule } from './tarefas/tarefas.module';
 import { LembretesModule } from './lembretes/lembretes.module';
 import { ArquivosModule } from './arquivos/arquivos.module';
@@ -40,12 +38,14 @@ import { GrupoZapModule } from './grupozap/grupozap.module';
 import { PropostasModule } from './propostas/propostas.module';
 import { FinanceiroModule } from './financeiro/financeiro.module';
 import { FuncionariosModule } from './funcionarios/funcionarios.module';
+import { RhModule } from './rh/rh.module';
 import { PresencaModule } from './presenca/presenca.module';
 import { MuralChavesModule } from './mural-chaves/mural-chaves.module';
 import { CadastroVendasModule } from './cadastro-vendas/cadastro-vendas.module';
 import { PlatformContratosModule } from './platform-contratos/platform-contratos.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { SuporteModule } from './suporte/suporte.module';
+import { CrmComercialModule } from './crm-comercial/crm-comercial.module';
 import { MelhoriasModule } from './melhorias/melhorias.module';
 import { PlatformFornecedorContratosModule } from './platform-fornecedor-contratos/platform-fornecedor-contratos.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -54,6 +54,7 @@ import { validateEnv } from './config/env.validation';
 import { THROTTLE } from './config/security.constants';
 import { PrismaSchemaExceptionFilter } from './common/filters/prisma-schema.filter';
 import { IntegracoesModule } from './integracoes/integracoes.module';
+import { ApiV1Module } from './api-v1/api-v1.module';
 import { EvolutionModule } from './evolution/evolution.module';
 
 @Module({
@@ -86,14 +87,17 @@ import { EvolutionModule } from './evolution/evolution.module';
     PropostasModule,
     FinanceiroModule,
     FuncionariosModule,
+    RhModule,
     PresencaModule,
     MuralChavesModule,
     CadastroVendasModule,
     PlatformContratosModule,
     OnboardingModule,
     SuporteModule,
+    CrmComercialModule,
     MelhoriasModule,
     IntegracoesModule,
+    ApiV1Module,
     PlatformFornecedorContratosModule,
     EquipesModule,
     AnaliseModule,
@@ -102,9 +106,7 @@ import { EvolutionModule } from './evolution/evolution.module';
     GoogleCalendarModule,
     TenantsModule,
     CaptacaoModule,
-    ImoveisUsadosModule,
     PortalProprietarioModule,
-    ParceriasModule,
     TarefasModule,
     LembretesModule,
     ArquivosModule,

@@ -4,6 +4,7 @@ export const TENANT_OPERATION_KEYS = [
   'imoveisUsados',
   'locacao',
   'parcerias',
+  'rh',
 ] as const;
 
 export type TenantOperationKey = (typeof TENANT_OPERATION_KEYS)[number];
@@ -15,6 +16,7 @@ export const TENANT_OPERATION_DEFAULTS: Record<TenantOperationKey, boolean> = {
   imoveisUsados: false,
   locacao: false,
   parcerias: false,
+  rh: true,
 };
 
 export function isTenantOperationKey(key: string): key is TenantOperationKey {
@@ -25,6 +27,9 @@ export function isTenantOperationEnabled(
   modules: Record<string, boolean> | null | undefined,
   key: TenantOperationKey,
 ): boolean {
+  if (key === 'imoveisUsados' || key === 'locacao' || key === 'parcerias') {
+    return false;
+  }
   if (typeof modules?.[key] === 'boolean') return modules[key] === true;
   return TENANT_OPERATION_DEFAULTS[key];
 }
@@ -38,6 +43,7 @@ export function pickOperationModules(
     imoveisUsados: isTenantOperationEnabled(modules, 'imoveisUsados'),
     locacao: isTenantOperationEnabled(modules, 'locacao'),
     parcerias: isTenantOperationEnabled(modules, 'parcerias'),
+    rh: isTenantOperationEnabled(modules, 'rh'),
   };
 }
 
@@ -47,6 +53,10 @@ export function mergeOperationModules(
 ): Record<string, boolean> {
   const next = { ...current };
   for (const key of TENANT_OPERATION_KEYS) {
+    if (key === 'imoveisUsados' || key === 'locacao' || key === 'parcerias') {
+      next[key] = false;
+      continue;
+    }
     if (typeof patch[key] === 'boolean') next[key] = patch[key]!;
   }
   return next;
@@ -56,12 +66,24 @@ export function mergeOperationModules(
 export function operationModuleForApiPath(
   rawPath: string,
 ): TenantOperationKey | null {
-  const path = rawPath.split('?')[0].replace(/^\/+/, '').toLowerCase();
+  const path = rawPath
+    .split('?')[0]
+    .replace(/^\/+/, '')
+    .toLowerCase()
+    .replace(/^api\//, '');
+  // Imóvel pronto e proprietário pertencem ao catálogo de Imóveis.
+  if (
+    path.startsWith('captacao/imoveis') ||
+    (path.startsWith('captacao/proprietarios') && !path.includes('/portal'))
+  ) {
+    return null;
+  }
   if (path.startsWith('captacao')) return 'captacao';
   if (path.startsWith('imoveis-usados') || path.startsWith('imoveisusados')) {
     return 'imoveisUsados';
   }
   if (path.startsWith('locacao')) return 'locacao';
   if (path.startsWith('parcerias')) return 'parcerias';
+  if (path.startsWith('rh')) return 'rh';
   return null;
 }

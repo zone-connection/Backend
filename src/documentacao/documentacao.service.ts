@@ -7,11 +7,16 @@ import {
 import {
   CatalogType,
   ContatoTipo,
+  FunilEtapaPapel,
+  FunilTipo,
   Prisma,
   Role,
   UserStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseUserCodigo } from '../common/utils/user-codigo';
+import { nextConstrutoraCodigo } from '../common/utils/construtora-codigo';
+import { hasModuleVerb } from '../common/utils/user-permissions';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import {
@@ -26,16 +31,41 @@ import { requireTenantId } from '../common/utils/tenant';
 import {
   applyPlanoModules,
   FICHA_ANALISE_GUIADA_KEY,
+  VENDA_DIRETA_FUNIL_KEY,
 } from '../tenants/tenant-plan';
-import { hasUserModule } from '../common/utils/user-permissions';
+import { canImportVendasPlanilha, hasUserModule } from '../common/utils/user-permissions';
 import { prismaTableOrderBy } from '../common/utils/table-sort';
 import { CreateDocumentacaoDto } from './dto/create-documentacao.dto';
 import { UpdateDocumentacaoDto } from './dto/update-documentacao.dto';
 import { QueryDocumentacaoDto } from './dto/query-documentacao.dto';
+import { RegistrarVendaFunilDto } from './dto/registrar-venda-funil.dto';
+import { ImportVendasDto } from './dto/import-vendas.dto';
 
 const userMini = {
   select: { id: true, name: true, cor: true, role: true },
 } as const;
+
+const JORNADA_ETAPAS = [
+  'contrato',
+  'assinatura',
+  'obra',
+  'chaves',
+  'posVenda',
+] as const;
+
+function jornadaSanitizada(valor: Record<string, string | null>) {
+  const limpa: Record<string, string | null> = {};
+  for (const etapa of JORNADA_ETAPAS) {
+    const data = valor[etapa];
+    if (data == null || data === '') {
+      limpa[etapa] = null;
+      continue;
+    }
+    const instante = new Date(data);
+    limpa[etapa] = Number.isNaN(instante.getTime()) ? null : instante.toISOString();
+  }
+  return limpa;
+}
 
 const docSelect = {
   id: true,
@@ -58,17 +88,19 @@ const docSelect = {
   dataVenda: true,
   vgv: true,
   propostaId: true,
+  vendaSemProposta: true,
   obs: true,
   temEntrada: true,
   valorEntrada: true,
   temFgts: true,
   valorFgts: true,
   temDependente: true,
+  jornada: true,
   createdAt: true,
   updatedAt: true,
   autor: userMini,
   construtora: { select: { id: true, nome: true, cor: true } },
-  empreendimento: { select: { id: true, nome: true, cidade: true, cor: true } },
+  empreendimento: { select: { id: true, nome: true, cidade: true, cor: true, previsaoEntrega: true } },
   corretor: userMini,
   gerente: userMini,
   proposta: {
@@ -194,10 +226,11 @@ export class DocumentacaoService {
       name: true,
       role: true,
       cor: true,
+      comissaoPercentual: true,
       equipe: {
         select: {
           gerenteId: true,
-          gerente: { select: { id: true, name: true } },
+          gerente: { select: { id: true, name: true, comissaoPercentual: true } },
         },
       },
     } as const;
@@ -207,17 +240,33 @@ export class DocumentacaoService {
       name: string;
       role: Role;
       cor: string | null;
+      comissaoPercentual: { toString(): string } | null;
       equipe: {
         gerenteId: string;
-        gerente: { id: string; name: string } | null;
+        gerente: {
+          id: string;
+          name: string;
+          comissaoPercentual: { toString(): string } | null;
+        } | null;
       } | null;
     }) => ({
       id: u.id,
       name: u.name,
       role: u.role,
       cor: u.cor,
+      comissaoPercentual:
+        u.comissaoPercentual == null ? null : Number(u.comissaoPercentual),
       gerenteId: u.equipe?.gerenteId ?? null,
-      gerente: u.equipe?.gerente ?? null,
+      gerente: u.equipe?.gerente
+        ? {
+            id: u.equipe.gerente.id,
+            name: u.equipe.gerente.name,
+            comissaoPercentual:
+              u.equipe.gerente.comissaoPercentual == null
+                ? null
+                : Number(u.equipe.gerente.comissaoPercentual),
+          }
+        : null,
     });
 
     if (requester.role === Role.corretor) {
@@ -268,11 +317,23 @@ export class DocumentacaoService {
     return proposta.id;
   }
 
+  private vendaSemPropostaPronta = false;
+
+  private async garantirVendaSemProposta() {
+    if (this.vendaSemPropostaPronta) return;
+    await this.prisma.$executeRawUnsafe(
+      `ALTER TABLE "documentacoes" ADD COLUMN IF NOT EXISTS "vendaSemProposta" BOOLEAN NOT NULL DEFAULT false`,
+    );
+    this.vendaSemPropostaPronta = true;
+  }
+
   private exigirPropostaNaVenda(
     vgv: number | null | undefined,
     dataVenda: Date | string | null | undefined,
     propostaId: string | null | undefined,
+    vendaSemProposta?: boolean,
   ) {
+    if (vendaSemProposta) return;
     if (vgv != null && vgv > 0 && dataVenda && !propostaId) {
       throw new BadRequestException(
         'Vincule uma proposta para lançar a venda com VGV e data de venda.',
@@ -282,7 +343,11 @@ export class DocumentacaoService {
 
   async create(dto: CreateDocumentacaoDto, requester: AuthenticatedUser) {
     const guided = await this.fichaGuiadaAtiva(requester);
-    if (requester.role === Role.corretor && !guided) {
+    if (
+      requester.role === Role.corretor &&
+      !guided &&
+      !hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'create')
+    ) {
       throw new ForbiddenException(
         'Corretores não cadastram documentação. Encaminhe o lead para análise.',
       );
@@ -333,8 +398,14 @@ export class DocumentacaoService {
     const dataVenda =
       parseOptionalDate(dto.dataVenda) ??
       (isStatusVendido(status2) ? todayCivilDate() : null);
-    this.exigirPropostaNaVenda(dto.vgv ?? null, dataVenda, propostaId);
+    this.exigirPropostaNaVenda(
+      dto.vgv ?? null,
+      dataVenda,
+      propostaId,
+      dto.vendaSemProposta,
+    );
 
+    await this.garantirVendaSemProposta();
     const created = await this.prisma.documentacao.create({
       data: {
         tenantId,
@@ -358,6 +429,7 @@ export class DocumentacaoService {
         dataVenda,
         vgv: dto.vgv ?? null,
         propostaId,
+        vendaSemProposta: dto.vendaSemProposta ?? false,
         obs: dto.obs?.trim() || null,
         temEntrada: dto.temEntrada ?? false,
         valorEntrada: dto.temEntrada ? (dto.valorEntrada ?? null) : null,
@@ -372,6 +444,209 @@ export class DocumentacaoService {
       await this.syncLeadDocumentacaoTags(created.leadId, tenantId);
     }
     return created;
+  }
+
+  async importarVendas(dto: ImportVendasDto, requester: AuthenticatedUser) {
+    if (!canImportVendasPlanilha(requester.role, requester.permissions)) {
+      throw new ForbiddenException(
+        'Você não tem permissão para importar a planilha de vendas.',
+      );
+    }
+    const tenantId = requireTenantId(requester);
+    const norm = (value: string) =>
+      value
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/\p{M}/gu, '');
+
+    const [users, equipes, construtoras, empreendimentos, funil] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { tenantId, status: UserStatus.ativo },
+        select: { id: true, name: true, role: true, equipeId: true, codigo: true },
+      }),
+      this.prisma.equipe.findMany({
+        where: { tenantId, status: UserStatus.ativo },
+        select: { id: true, name: true, gerenteId: true },
+      }),
+      this.prisma.construtora.findMany({
+        where: { tenantId },
+        select: { id: true, nome: true },
+      }),
+      this.prisma.empreendimento.findMany({
+        where: { tenantId },
+        select: { id: true, nome: true, construtoraId: true },
+      }),
+      this.prisma.funil.findFirst({
+        where: { tenantId, tipo: FunilTipo.comercial, ativo: true },
+        include: {
+          etapas: { where: { active: true }, orderBy: { sortOrder: 'asc' } },
+        },
+      }),
+    ]);
+    const etapaVenda =
+      funil?.etapas.find((etapa) => etapa.papel === FunilEtapaPapel.aprovado) ??
+      funil?.etapas.find((etapa) => etapa.papel === FunilEtapaPapel.venda) ??
+      funil?.etapas[funil.etapas.length - 1];
+
+    const erros: { linha: number; mensagem: string }[] = [];
+    let criadas = 0;
+
+    for (const [index, linha] of dto.linhas.entries()) {
+      const n = index + 2;
+      const nomeLead = linha.lead?.trim() ?? '';
+      if (!nomeLead) {
+        erros.push({ linha: n, mensagem: 'Lead obrigatório.' });
+        continue;
+      }
+      const identificador = linha.identificador?.trim().toUpperCase() ?? '';
+      if (parseUserCodigo(identificador) === null) {
+        erros.push({
+          linha: n,
+          mensagem: 'Identificador obrigatório no formato USR01.',
+        });
+        continue;
+      }
+      const corretores = users.filter((user) => (user.codigo ?? '').toUpperCase() === identificador);
+      if (corretores.length !== 1) {
+        erros.push({
+          linha: n,
+          mensagem:
+            corretores.length > 1
+              ? `Mais de um usuário com o identificador ${identificador}.`
+              : `Usuário não encontrado: ${identificador}. A importação não cria usuário.`,
+        });
+        continue;
+      }
+      const nomeEquipe = linha.equipe?.trim() ?? '';
+      const equipe = nomeEquipe
+        ? equipes.find((item) => norm(item.name) === norm(nomeEquipe))
+        : undefined;
+      if (nomeEquipe && !equipe) {
+        erros.push({
+          linha: n,
+          mensagem: `Equipe não encontrada: ${nomeEquipe}. A importação não cria equipe.`,
+        });
+        continue;
+      }
+      const data = new Date(`${linha.dataVenda.slice(0, 10)}T12:00:00.000Z`);
+      if (Number.isNaN(data.getTime())) {
+        erros.push({ linha: n, mensagem: 'Data de venda inválida.' });
+        continue;
+      }
+      if (!funil || !etapaVenda) {
+        erros.push({ linha: n, mensagem: 'Funil comercial sem etapa de aprovado ou venda.' });
+        continue;
+      }
+
+      let construtora = construtoras.find(
+        (item) => norm(item.nome) === norm(linha.construtora),
+      );
+      if (!construtora) {
+        construtora = await this.prisma.construtora.create({
+          data: {
+            tenantId,
+            nome: linha.construtora.trim(),
+            codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
+          },
+          select: { id: true, nome: true },
+        });
+        construtoras.push(construtora);
+      }
+      let empreendimento = empreendimentos.find(
+        (item) =>
+          norm(item.nome) === norm(linha.empreendimento) &&
+          item.construtoraId === construtora.id,
+      );
+      if (!empreendimento) {
+        empreendimento = await this.prisma.empreendimento.create({
+          data: {
+            tenantId,
+            nome: linha.empreendimento.trim(),
+            construtoraId: construtora.id,
+            finalidade: 'lancamento',
+            externalKey: `importacao-${norm(linha.empreendimento).replace(/[^a-z0-9]+/g, '-').slice(0, 40)}-${Date.now()}-${index}`,
+          },
+          select: { id: true, nome: true, construtoraId: true },
+        });
+        empreendimentos.push(empreendimento);
+      }
+
+      const corretor = corretores[0];
+      const gerenteId =
+        equipe?.gerenteId ??
+        equipes.find((item) => item.id === corretor.equipeId)?.gerenteId ??
+        null;
+
+      let leadId: string | null = null;
+      if (funil && etapaVenda) {
+        const existentes = await this.prisma.lead.findMany({
+          where: { tenantId, nome: { equals: nomeLead, mode: 'insensitive' } },
+          select: { id: true, corretorId: true },
+        });
+        const doCorretor = existentes.find((item) => item.corretorId === corretor.id) ?? existentes[0];
+        if (doCorretor) {
+          leadId = doCorretor.id;
+          await this.prisma.lead.update({
+            where: { id: doCorretor.id },
+            data: {
+              tipo: ContatoTipo.cliente,
+              corretorId: corretor.id,
+              stage: etapaVenda.slug,
+              funilId: funil.id,
+            },
+          });
+        } else {
+          const criado = await this.prisma.lead.create({
+            data: {
+              tenantId,
+              tipo: ContatoTipo.cliente,
+              nome: nomeLead,
+              telefone: '(81) 90000-0000',
+              email: `lead.${norm(nomeLead).replace(/[^a-z0-9]+/g, '.')}.${Date.now()}.${index}@importacao.local`,
+              origem: 'Importação de vendas',
+              interesse: 'Comprar',
+              cidade: 'Não informado',
+              bairro: 'Não informado',
+              stage: etapaVenda.slug,
+              funilId: funil.id,
+              prioridade: 'Média',
+              tags: ['Importação de vendas'],
+              corretorId: corretor.id,
+            },
+            select: { id: true },
+          });
+          leadId = criado.id;
+        }
+      }
+
+      await this.garantirVendaSemProposta();
+      await this.prisma.documentacao.create({
+        data: {
+          tenantId,
+          autorId: requester.id,
+          leadId,
+          tipoContato: ContatoTipo.cliente,
+          stageSituacao: etapaVenda?.slug ?? '',
+          nome: nomeLead,
+          construtoraId: construtora.id,
+          empreendimentoId: empreendimento.id,
+          fonte: 'Outro',
+          origem: 'lancamento',
+          status1: 'Aprovado',
+          status2: 'Vendido',
+          corretorId: corretor.id,
+          gerenteId,
+          dataVenda: data,
+          vgv: linha.vgv,
+          vendaSemProposta: true,
+          obs: 'Importada pela planilha de vendas.',
+        },
+      });
+      criadas += 1;
+    }
+
+    return { criadas, erros };
   }
 
   async update(
@@ -393,6 +668,7 @@ export class DocumentacaoService {
         status2: true,
         vgv: true,
         propostaId: true,
+        vendaSemProposta: true,
         autorId: true,
       },
     });
@@ -402,11 +678,18 @@ export class DocumentacaoService {
 
     await this.assertCanView(id, tenantId, requester);
     const guided = await this.fichaGuiadaAtiva(requester);
-    const allowed = guided
-      ? existing.autorId === requester.id
-      : requester.role === Role.admin ||
-        requester.role === Role.analista ||
-        requester.role === Role.gerente;
+    const porPermissao = hasModuleVerb(
+      requester.role,
+      requester.permissions,
+      'documentacao',
+      'edit',
+    );
+    const allowed =
+      requester.role === Role.admin ||
+      requester.role === Role.analista ||
+      requester.role === Role.gerente ||
+      porPermissao ||
+      (guided && existing.autorId === requester.id);
     if (!allowed) {
       throw new ForbiddenException(
         guided
@@ -528,6 +811,9 @@ export class DocumentacaoService {
         ? { connect: { id: propostaId } }
         : { disconnect: true };
     }
+    if (dto.vendaSemProposta !== undefined) {
+      data.vendaSemProposta = dto.vendaSemProposta;
+    }
 
     const status2Atual =
       typeof data.status2 === 'string' ? data.status2 : existing.status2;
@@ -559,6 +845,10 @@ export class DocumentacaoService {
       data.valorFgts = dto.valorFgts;
     }
     if (dto.temDependente !== undefined) data.temDependente = dto.temDependente;
+    if (dto.jornada !== undefined) {
+      data.jornada =
+        dto.jornada == null ? Prisma.JsonNull : jornadaSanitizada(dto.jornada);
+    }
     if (dto.createdAt !== undefined) {
       const createdAt = parseOptionalCreatedAt(dto.createdAt);
       if (createdAt) data.createdAt = createdAt;
@@ -573,8 +863,18 @@ export class DocumentacaoService {
       dto.propostaId !== undefined
         ? await this.resolvePropostaId(tenantId, dto.propostaId)
         : existing.propostaId;
-    this.exigirPropostaNaVenda(vgvFinal, dataVendaFinal, propostaFinal);
+    const vendaSemPropostaFinal =
+      dto.vendaSemProposta !== undefined
+        ? dto.vendaSemProposta
+        : existing.vendaSemProposta;
+    this.exigirPropostaNaVenda(
+      vgvFinal,
+      dataVendaFinal,
+      propostaFinal,
+      vendaSemPropostaFinal,
+    );
 
+    await this.garantirVendaSemProposta();
     const updated = await this.prisma.documentacao.update({
       where: { id },
       data,
@@ -587,6 +887,27 @@ export class DocumentacaoService {
       await this.syncLeadDocumentacaoTags(leadId, tenantId);
     }
     return updated;
+  }
+
+  async marcarJornada(
+    id: string,
+    jornada: Record<string, string | null>,
+    requester: AuthenticatedUser,
+  ) {
+    const tenantId = requireTenantId(requester);
+    const existing = await this.prisma.documentacao.findFirst({
+      where: { id, tenantId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Documentação não encontrada.');
+    }
+    await this.assertCanView(id, tenantId, requester);
+    return this.prisma.documentacao.update({
+      where: { id },
+      data: { jornada: jornadaSanitizada(jornada) },
+      select: docSelect,
+    });
   }
 
   async remove(id: string, requester: AuthenticatedUser) {
@@ -617,7 +938,8 @@ export class DocumentacaoService {
   }
 
   /**
-   * - Corretor: fichas em que está creditado (corretorId / lead)
+   * - Corretor: fichas em que está creditado (corretorId / lead).
+   *   Quem importa a planilha lança para a imobiliária inteira.
    * - Gerente: fichas em que é o gerente ou da própria equipe
    * - Analista / Admin: visão global do tenant
    */
@@ -631,6 +953,14 @@ export class DocumentacaoService {
         return {};
       case Role.corretor:
       case Role.treinee:
+        if (
+          canImportVendasPlanilha(requester.role, requester.permissions) ||
+          requester.permissions?.modules?.documentacao === true ||
+          requester.permissions?.modules?.vendas === true ||
+          requester.permissions?.modules?.financeiro === true
+        ) {
+          return {};
+        }
         return documentacaoVinculadaAoCorretorWhere(requester.id);
       case Role.gerente: {
         const teamCorretorIds =
@@ -746,9 +1076,151 @@ export class DocumentacaoService {
     );
   }
 
-  /** Exclusão permanece restrita a admin e analista. */
+  private async vendaDiretaAtiva(requester: AuthenticatedUser): Promise<boolean> {
+    const tenantId = requireTenantId(requester);
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { plano: true, modules: true },
+    });
+    if (!tenant) return false;
+    const modules = applyPlanoModules(tenant.plano, tenant.modules);
+    return modules[VENDA_DIRETA_FUNIL_KEY] === true;
+  }
+
+  /**
+   * Lança a venda a partir do funil, sem ficha prévia e sem proposta.
+   * O registro entra no módulo de vendas com status vendido.
+   */
+  async registrarVendaFunil(
+    dto: RegistrarVendaFunilDto,
+    requester: AuthenticatedUser,
+  ) {
+    if (!(await this.vendaDiretaAtiva(requester))) {
+      throw new ForbiddenException(
+        'A venda direta pelo funil não está ativa nesta imobiliária.',
+      );
+    }
+    const tenantId = requireTenantId(requester);
+    const dataVenda = parseOptionalDate(dto.dataVenda);
+    if (!dataVenda) {
+      throw new BadRequestException('Informe a data da venda.');
+    }
+    const empreendimento = await this.prisma.empreendimento.findFirst({
+      where: { id: dto.empreendimentoId, tenantId },
+      select: { id: true, construtoraId: true },
+    });
+    if (!empreendimento) {
+      throw new BadRequestException('Empreendimento não encontrado.');
+    }
+    if (
+      !empreendimento.construtoraId ||
+      empreendimento.construtoraId !== dto.construtoraId
+    ) {
+      throw new BadRequestException(
+        'A construtora não corresponde ao empreendimento escolhido.',
+      );
+    }
+    const lead = await this.prisma.lead.findFirst({
+      where: { id: dto.leadId, tenantId },
+      select: {
+        id: true,
+        nome: true,
+        tipo: true,
+        stage: true,
+        corretorId: true,
+        equipe: { select: { gerenteId: true } },
+      },
+    });
+    if (!lead) throw new NotFoundException('Lead não encontrado.');
+
+    const fontes = await this.prisma.catalogItem.findMany({
+      where: { tenantId, type: CatalogType.documentacao_fonte, active: true },
+      select: { label: true },
+      orderBy: { label: 'asc' },
+    });
+    const status1Items = await this.prisma.catalogItem.findMany({
+      where: { tenantId, type: CatalogType.documentacao_status1, active: true },
+      select: { label: true },
+    });
+    const status2Items = await this.prisma.catalogItem.findMany({
+      where: { tenantId, type: CatalogType.documentacao_status2, active: true },
+      select: { label: true },
+    });
+    const fonte =
+      fontes.find((item) => item.label.trim().toLowerCase() === 'outro')
+        ?.label ??
+      fontes[0]?.label ??
+      'Outro';
+    const status1 =
+      status1Items.find((item) =>
+        item.label.trim().toLowerCase().includes('aprov'),
+      )?.label ?? 'Aprovado';
+    const status2 =
+      status2Items.find((item) => isStatusVendido(item.label))?.label ??
+      'Vendido';
+
+    const corretorId = lead.corretorId;
+    const gerenteId =
+      lead.equipe?.gerenteId ??
+      (requester.role === Role.gerente ? requester.id : null);
+
+    const venda = {
+      construtoraId: dto.construtoraId,
+      empreendimentoId: dto.empreendimentoId,
+      status1,
+      status2,
+      dataVenda,
+      vgv: dto.vgv,
+      vendaSemProposta: true,
+      corretorId,
+      gerenteId,
+    };
+
+    const existing = await this.prisma.documentacao.findFirst({
+      where: { tenantId, leadId: lead.id },
+      select: { id: true },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const saved = existing
+      ? await this.prisma.documentacao.update({
+          where: { id: existing.id },
+          data: venda,
+          select: docSelect,
+        })
+      : await this.prisma.documentacao.create({
+          data: {
+            tenantId,
+            autorId: requester.id,
+            leadId: lead.id,
+            tipoContato: lead.tipo,
+            stageSituacao: lead.stage,
+            nome: lead.nome,
+            fonte,
+            origem: 'lancamento',
+            ...venda,
+          },
+          select: docSelect,
+        });
+
+    await this.prisma.lead.update({
+      where: { id: lead.id },
+      data: {
+        construtoraId: dto.construtoraId,
+        empreendimentoId: dto.empreendimentoId,
+      },
+    });
+    await this.syncLeadDocumentacaoTags(lead.id, tenantId);
+    return saved;
+  }
+
+  /** Admin e analista, ou quem recebeu a ação Excluir em Documentação. */
   private canDeleteDocumentacao(requester: AuthenticatedUser): boolean {
-    return requester.role === Role.admin || requester.role === Role.analista;
+    return (
+      requester.role === Role.admin ||
+      requester.role === Role.analista ||
+      hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'delete')
+    );
   }
 
 

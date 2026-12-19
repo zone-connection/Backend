@@ -20,7 +20,10 @@ import { TeamScopeService } from "../equipes/team-scope.service";
 import { QueryConstrutorasDto } from "./dto/query-construtoras.dto";
 import { CreateConstrutoraDto } from "./dto/create-construtora.dto";
 import { UpdateConstrutoraDto } from "./dto/update-construtora.dto";
+import { ImportarConstrutorasDto } from "./dto/importar-construtoras.dto";
+import { nationalPhoneDigits } from "../common/utils/phone";
 import { MediaService } from "../media/media.service";
+import { nextConstrutoraCodigo } from "../common/utils/construtora-codigo";
 import {
   janelaPeriodoBrasil,
   type PeriodoGranularidade,
@@ -29,9 +32,11 @@ import {
 const construtoraSelect = {
   id: true,
   nome: true,
+  codigo: true,
   cor: true,
   contato: true,
   endereco: true,
+  cep: true,
   viabilizadorNome: true,
   viabilizadorContato: true,
   cca: true,
@@ -57,6 +62,29 @@ function normalizeDriveFolderUrl(url?: string | null): string | null {
   if (url == null) return null;
   const trimmed = url.trim();
   return trimmed ? trimmed : null;
+}
+
+function normalizeCep(cep?: string | null): string | null {
+  if (cep == null) return null;
+  const digits = cep.replace(/\D/g, "");
+  if (!digits) return null;
+  if (digits.length !== 8) {
+    throw new BadRequestException("Informe um CEP com 8 dígitos.");
+  }
+  return `${digits.slice(0, 5)}-${digits.slice(5)}`;
+}
+
+function isValidBrPhone(value: string): boolean {
+  const digits = nationalPhoneDigits(value);
+  if (digits.length < 10 || digits.length > 11) return false;
+  const ddd = Number(digits.slice(0, 2));
+  if (ddd < 11 || ddd > 99) return false;
+  if (digits.length === 11 && digits[2] !== "9") return false;
+  return true;
+}
+
+function nomeKey(nome: string) {
+  return nome.trim().toLocaleLowerCase("pt-BR");
 }
 
 function periodoBrasil(
@@ -284,6 +312,7 @@ export class ConstrutorasService {
   async create(dto: CreateConstrutoraDto, requester: AuthenticatedUser) {
     this.assertCanCreate(requester);
     const tenantId = requireTenantId(requester);
+    await this.assertNomeUnico(tenantId, dto.nome);
     const localidadeIds = await this.resolveLocalidadeIds(
       tenantId,
       dto.localidadeIds,
@@ -292,9 +321,11 @@ export class ConstrutorasService {
       data: {
         tenantId,
         nome: dto.nome.trim(),
+        codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
         cor: normalizeCor(dto.cor),
         contato: dto.contato?.trim() || null,
         endereco: dto.endereco?.trim() || null,
+        cep: normalizeCep(dto.cep),
         viabilizadorNome: dto.viabilizadorNome?.trim() || null,
         viabilizadorContato: dto.viabilizadorContato?.trim() || null,
         cca: await this.resolveCca(tenantId, dto.cca),
@@ -363,6 +394,9 @@ export class ConstrutorasService {
     this.assertCanManage(requester);
     await this.findOne(id, requester);
     const tenantId = requireTenantId(requester);
+    if (dto.nome !== undefined) {
+      await this.assertNomeUnico(tenantId, dto.nome, id);
+    }
     const localidadeIds = await this.resolveLocalidadeIds(
       tenantId,
       dto.localidadeIds,
@@ -382,6 +416,7 @@ export class ConstrutorasService {
         ...(dto.endereco !== undefined
           ? { endereco: dto.endereco?.trim() || null }
           : {}),
+        ...(dto.cep !== undefined ? { cep: normalizeCep(dto.cep) } : {}),
         ...(dto.viabilizadorNome !== undefined
           ? { viabilizadorNome: dto.viabilizadorNome?.trim() || null }
           : {}),
@@ -401,6 +436,132 @@ export class ConstrutorasService {
     }).then((item) => this.expose(item, requester));
   }
 
+  async importar(dto: ImportarConstrutorasDto, requester: AuthenticatedUser) {
+    this.assertCanCreate(requester);
+    const tenantId = requireTenantId(requester);
+    const [existentes, ccas] = await Promise.all([
+      this.prisma.construtora.findMany({
+        where: { tenantId },
+        select: { nome: true },
+      }),
+      this.prisma.catalogItem.findMany({
+        where: { tenantId, type: CatalogType.cca, active: true },
+        select: { label: true },
+      }),
+    ]);
+    const nomes = new Set(existentes.map((item) => nomeKey(item.nome)));
+    const ccaPorLabel = new Map(
+      ccas.map((item) => [item.label.trim().toLocaleLowerCase("pt-BR"), item.label]),
+    );
+    const vistos = new Set<string>();
+    const criados: string[] = [];
+    const erros: Array<{ linha: number; mensagem: string }> = [];
+
+    for (const [index, linha] of dto.itens.entries()) {
+      const numero = index + 2;
+      const nome = linha.nome?.trim() ?? "";
+      if (nome.length < 2) {
+        erros.push({
+          linha: numero,
+          mensagem: "Informe o nome da construtora com ao menos 2 caracteres.",
+        });
+        continue;
+      }
+      const chave = nomeKey(nome);
+      if (vistos.has(chave)) {
+        erros.push({
+          linha: numero,
+          mensagem: `O nome "${nome}" está repetido na planilha.`,
+        });
+        continue;
+      }
+      if (nomes.has(chave)) {
+        erros.push({
+          linha: numero,
+          mensagem: `Já existe uma construtora chamada "${nome}".`,
+        });
+        continue;
+      }
+
+      const telefone = linha.telefone?.trim() || "";
+      if (telefone && !isValidBrPhone(telefone)) {
+        erros.push({
+          linha: numero,
+          mensagem: "Telefone inválido. Use DDD e o número, ex.: (81) 99999-9999.",
+        });
+        continue;
+      }
+      const contato = linha.contato?.trim() || "";
+      if (contato && !isValidBrPhone(contato)) {
+        erros.push({
+          linha: numero,
+          mensagem:
+            "Contato do viabilizador inválido. Use DDD e o número, ex.: (81) 99999-9999.",
+        });
+        continue;
+      }
+
+      let cep: string | null = null;
+      try {
+        cep = normalizeCep(linha.cep);
+      } catch {
+        erros.push({ linha: numero, mensagem: "CEP inválido. Use 8 dígitos." });
+        continue;
+      }
+
+      const ccaInformado = linha.cca?.trim() || "";
+      let cca: string | null = null;
+      if (ccaInformado) {
+        cca = ccaPorLabel.get(ccaInformado.toLocaleLowerCase("pt-BR")) ?? null;
+        if (!cca) {
+          erros.push({
+            linha: numero,
+            mensagem: `CCA "${ccaInformado}" não encontrado. Cadastre o CCA em Configurações.`,
+          });
+          continue;
+        }
+      }
+
+      const linkBook = linha.linkBook?.trim() || "";
+      if (linkBook && !/^https:\/\//i.test(linkBook)) {
+        erros.push({
+          linha: numero,
+          mensagem: "O link do book deve ser uma URL https válida.",
+        });
+        continue;
+      }
+
+      try {
+        const created = await this.prisma.construtora.create({
+          data: {
+            tenantId,
+            nome,
+            codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
+            contato: telefone || null,
+            endereco: linha.endereco?.trim() || null,
+            cep,
+            viabilizadorNome: linha.viabilizador?.trim() || null,
+            viabilizadorContato:
+              requester.role === Role.corretor ? null : contato || null,
+            cca,
+            driveFolderUrl: linkBook || null,
+          },
+          select: { id: true },
+        });
+        vistos.add(chave);
+        nomes.add(chave);
+        criados.push(created.id);
+      } catch {
+        erros.push({
+          linha: numero,
+          mensagem: `Não foi possível cadastrar "${nome}".`,
+        });
+      }
+    }
+
+    return { criados: criados.length, erros };
+  }
+
   async remove(id: string, requester: AuthenticatedUser) {
     this.assertCanDelete(requester);
     const tenantId = requireTenantId(requester);
@@ -412,6 +573,26 @@ export class ConstrutorasService {
     await this.media.destroy(row.logoPublicId);
     await this.prisma.construtora.delete({ where: { id } });
     return { ok: true };
+  }
+
+  private async assertNomeUnico(
+    tenantId: string,
+    nome: string,
+    ignoreId?: string,
+  ) {
+    const existing = await this.prisma.construtora.findFirst({
+      where: {
+        tenantId,
+        nome: { equals: nome.trim(), mode: "insensitive" },
+        ...(ignoreId ? { id: { not: ignoreId } } : {}),
+      },
+      select: { id: true },
+    });
+    if (existing) {
+      throw new BadRequestException(
+        "Já existe uma construtora com este nome.",
+      );
+    }
   }
 
   private async resolveCca(

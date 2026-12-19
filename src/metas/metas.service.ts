@@ -25,6 +25,7 @@ import { requireTenantId, isPlatformAdmin } from '../common/utils/tenant';
 import { isCorretorLike } from '../common/utils/roles';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { contarVisitasEReunioes } from './visitas-reunioes';
 import { CreateMetaDto } from './dto/create-meta.dto';
 import { UpdateMetaDto } from './dto/update-meta.dto';
 
@@ -47,6 +48,7 @@ const metaInclude = {
     },
   },
   criador: { select: { id: true, name: true } },
+  recorrencia: { select: { id: true, ativa: true } },
 } as const;
 
 type DestinoMeta = {
@@ -65,6 +67,7 @@ export class MetasService {
 
   async list(requester: AuthenticatedUser) {
     const tenantId = requireTenantId(requester);
+    await this.materializar(tenantId);
     const agora = new Date();
     const where = await this.buildListWhere(requester, agora);
     const metas = await this.prisma.meta.findMany({
@@ -126,20 +129,35 @@ export class MetasService {
 
   async create(dto: CreateMetaDto, requester: AuthenticatedUser) {
     const tenantId = requireTenantId(requester);
+    const valor = normalizarValorMeta(dto.tipo, dto.valor);
     const definicao = this.getDefinicaoPeriodo(dto.periodo);
     const destino = await this.getDestinoCriacao(dto, requester);
 
     const existente = await this.findExisting(tenantId, destino, dto, definicao.inicio);
+    let recorrenciaId = existente?.recorrenciaId ?? null;
+    if (dto.recorrente) {
+      recorrenciaId = await this.salvarRecorrencia({
+        id: recorrenciaId,
+        tenantId,
+        destino,
+        criadorId: requester.id,
+        tipo: dto.tipo as MetaTipo,
+        periodo: dto.periodo as MetaPeriodo,
+        valor,
+        ativa: true,
+      });
+    }
     const meta = existente
       ? await this.prisma.meta.update({
           where: { id: existente.id },
           data: {
-            valor: dto.valor,
+            valor,
             ...(dto.titulo !== undefined
               ? { titulo: normalizeTitulo(dto.titulo) }
               : {}),
             criadorId: requester.id,
             fim: definicao.fim,
+            ...(recorrenciaId ? { recorrenciaId } : {}),
           },
           include: metaInclude,
         })
@@ -154,7 +172,8 @@ export class MetasService {
             tipo: dto.tipo as MetaTipo,
             periodo: dto.periodo as MetaPeriodo,
             titulo: normalizeTitulo(dto.titulo),
-            valor: dto.valor,
+            valor,
+            recorrenciaId,
             ...definicao,
           },
           include: metaInclude,
@@ -167,25 +186,61 @@ export class MetasService {
     const meta = await this.findEditable(id, requester);
     const periodo = (dto.periodo as MetaPeriodo | undefined) ?? meta.periodo;
     const tipo = (dto.tipo as MetaTipo | undefined) ?? meta.tipo;
+    const valor = normalizarValorMeta(tipo, dto.valor);
     const definicao =
       dto.periodo && dto.periodo !== meta.periodo
         ? this.getDefinicaoPeriodo(dto.periodo)
         : null;
+    const tenantId = requireTenantId(requester);
+    let recorrenciaId = meta.recorrenciaId;
+
+    if (dto.recorrente === true) {
+      recorrenciaId = await this.salvarRecorrencia({
+        id: recorrenciaId,
+        tenantId,
+        destino: {
+          escopo: meta.escopo,
+          origem: meta.origem,
+          corretorId: meta.corretorId,
+          gerenteId: meta.gerenteId,
+        },
+        criadorId: meta.criadorId,
+        tipo,
+        periodo,
+        valor,
+        ativa: true,
+      });
+      if (dto.aplicar === 'gerados') {
+        await this.prisma.meta.updateMany({
+          where: { recorrenciaId, tenantId },
+          data: { valor },
+        });
+      }
+    } else if (dto.recorrente === false && recorrenciaId) {
+      await this.prisma.metaRecorrencia.update({
+        where: { id: recorrenciaId },
+        data: { ativa: false },
+      });
+    }
+
+    const atualizarInstancia =
+      dto.recorrente !== true || dto.aplicar === 'gerados';
     try {
       const updated = await this.prisma.meta.update({
         where: { id: meta.id },
         data: {
-          valor: dto.valor,
+          ...(atualizarInstancia ? { valor } : {}),
           tipo,
           periodo,
           ...(definicao ?? {}),
           ...(dto.titulo !== undefined
             ? { titulo: normalizeTitulo(dto.titulo) }
             : {}),
+          ...(recorrenciaId ? { recorrenciaId } : {}),
         },
         include: metaInclude,
       });
-      return this.withProgress(updated, requireTenantId(requester));
+      return this.withProgress(updated, tenantId);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -290,8 +345,101 @@ export class MetasService {
         corretorId: destino.corretorId,
         gerenteId: destino.gerenteId,
       },
-      select: { id: true },
+      select: { id: true, recorrenciaId: true },
     });
+  }
+
+  /**
+   * Cria a meta do período corrente para cada definição ativa.
+   * Se o período já existir, não cria outra.
+   */
+  async materializar(tenantId: string) {
+    const recorrencias = await this.prisma.metaRecorrencia.findMany({
+      where: { tenantId, ativa: true },
+    });
+    for (const rec of recorrencias) {
+      const janela = this.getDefinicaoPeriodo(rec.periodo);
+      const existente = await this.prisma.meta.findFirst({
+        where: {
+          tenantId,
+          escopo: rec.escopo,
+          origem: rec.origem,
+          tipo: rec.tipo,
+          periodo: rec.periodo,
+          inicio: janela.inicio,
+          corretorId: rec.corretorId,
+          gerenteId: rec.gerenteId,
+        },
+        select: { id: true, recorrenciaId: true },
+      });
+      if (existente) {
+        if (!existente.recorrenciaId) {
+          await this.prisma.meta.update({
+            where: { id: existente.id },
+            data: { recorrenciaId: rec.id },
+          });
+        }
+        continue;
+      }
+      try {
+        await this.prisma.meta.create({
+          data: {
+            tenantId,
+            escopo: rec.escopo,
+            corretorId: rec.corretorId,
+            gerenteId: rec.gerenteId,
+            criadorId: rec.criadorId,
+            origem: rec.origem,
+            tipo: rec.tipo,
+            periodo: rec.periodo,
+            valor: rec.valor,
+            recorrenciaId: rec.id,
+            ...janela,
+          },
+        });
+      } catch (err) {
+        if (
+          !(err instanceof Prisma.PrismaClientKnownRequestError) ||
+          err.code !== 'P2002'
+        ) {
+          throw err;
+        }
+      }
+    }
+  }
+
+  private async salvarRecorrencia(input: {
+    id: string | null;
+    tenantId: string;
+    destino: DestinoMeta;
+    criadorId: string;
+    tipo: MetaTipo;
+    periodo: MetaPeriodo;
+    valor: number;
+    ativa: boolean;
+  }) {
+    if (input.id) {
+      await this.prisma.metaRecorrencia.update({
+        where: { id: input.id },
+        data: { valor: input.valor, ativa: input.ativa },
+      });
+      return input.id;
+    }
+    const criada = await this.prisma.metaRecorrencia.create({
+      data: {
+        tenantId: input.tenantId,
+        escopo: input.destino.escopo,
+        corretorId: input.destino.corretorId,
+        gerenteId: input.destino.gerenteId,
+        criadorId: input.criadorId,
+        origem: input.destino.origem,
+        tipo: input.tipo,
+        periodo: input.periodo,
+        valor: input.valor,
+        ativa: input.ativa,
+      },
+    });
+    return criada.id;
   }
 
   private async getDestinoCriacao(
@@ -573,17 +721,24 @@ export class MetasService {
       tipo: MetaTipo;
       inicio: Date;
       fim: Date;
-      valor: number;
+      valor: number | Prisma.Decimal;
     },
   >(meta: T, tenantId: string) {
     // null = escopo imobiliária: todas as vendas do tenant
     const corretorIds = await this.resolveCorretorIdsForMeta(meta, tenantId);
     let atual = 0;
+    const valor = Number(meta.valor);
+    const recorrencia =
+      'recorrencia' in meta
+        ? (meta.recorrencia as { ativa?: boolean } | null)
+        : null;
 
     if (corretorIds !== null && corretorIds.length === 0) {
       return {
         ...meta,
+        valor,
         atual: 0,
+        recorrente: Boolean(recorrencia?.ativa),
         percentual: 0,
       };
     }
@@ -593,7 +748,33 @@ export class MetasService {
         ? {}
         : documentacaoVinculadaAoCorretorWhere(corretorIds);
 
-    if (meta.tipo === MetaTipo.documentacoes) {
+    if (meta.tipo === MetaTipo.leads) {
+      atual = await this.prisma.lead.count({
+        where: {
+          tenantId,
+          tipo: 'lead',
+          createdAt: { gte: meta.inicio, lt: meta.fim },
+          ...(corretorIds === null ? {} : { corretorId: { in: corretorIds } }),
+        },
+      });
+    } else if (meta.tipo === MetaTipo.ligacoes) {
+      atual = await this.prisma.triagemEvent.count({
+        where: {
+          tipo: 'ligacao',
+          createdAt: { gte: meta.inicio, lt: meta.fim },
+          lead: { tenantId },
+          ...(corretorIds === null ? {} : { autorId: { in: corretorIds } }),
+        },
+      });
+    } else if (meta.tipo === MetaTipo.agendamentos) {
+      atual = await contarVisitasEReunioes(
+        this.prisma,
+        tenantId,
+        meta.inicio,
+        meta.fim,
+        corretorIds,
+      );
+    } else if (meta.tipo === MetaTipo.documentacoes) {
       atual = await this.prisma.documentacao.count({
         where: {
           tenantId,
@@ -648,12 +829,30 @@ export class MetasService {
 
     return {
       ...meta,
+      valor,
       atual,
-      percentual: Math.min(100, Math.round((atual / meta.valor) * 100)),
+      recorrente: Boolean(recorrencia?.ativa),
+      percentual:
+        valor <= 0 ? 0 : Math.min(100, Math.round((atual / valor) * 100)),
     };
   }
 }
 
 function normalizeTitulo(raw: string | undefined) {
   return (raw ?? '').trim().slice(0, 80);
+}
+
+function normalizarValorMeta(tipo: string, valor: number) {
+  if (!Number.isFinite(valor) || valor <= 0) {
+    throw new BadRequestException('O valor da meta deve ser maior que zero.');
+  }
+  if (tipo !== MetaTipo.vgv) {
+    if (!Number.isInteger(valor)) {
+      throw new BadRequestException(
+        'O valor da meta deve ser um número inteiro.',
+      );
+    }
+    return valor;
+  }
+  return Math.round(valor * 100) / 100;
 }

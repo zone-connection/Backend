@@ -491,6 +491,16 @@ export class MetaGraphApiService {
     for (const row of adAccounts) addAd(row);
 
     await Promise.all(
+      [...ads.values()].map((account) =>
+        this.collectPagesSafe<GraphNamed>(
+          `${encodeURIComponent(account.id)}/promote_pages`,
+          'id,name,access_token',
+          userAccessToken,
+        ).then((rows) => rows.forEach(addPage)),
+      ),
+    );
+
+    await Promise.all(
       businesses.flatMap((business) => {
         if (!business.id) return [];
         const id = encodeURIComponent(business.id);

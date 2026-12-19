@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { PresenceService } from '../presence/presence.service';
 import { LeadNotifyService } from '../lead-notify/lead-notify.service';
+import { whereNotRetrabalho } from '../equipes/lead-retrabalho.where';
 import {
   dadosAposRedistribuir,
   isOrigemRetrabalho,
@@ -139,10 +140,12 @@ export class LeadDistribuicaoAutoService
       where: {
         tenantId,
         tipo: ContatoTipo.lead,
+        baseFria: false,
         perdidoAt: null,
         motivoPerda: null,
         corretorId: null,
         equipeId: null,
+        ...whereNotRetrabalho,
         ...(slugsPerda.length > 0 ? { stage: { notIn: slugsPerda } } : {}),
       },
       select: {
@@ -187,8 +190,8 @@ export class LeadDistribuicaoAutoService
       const corretor = byId.get(nextId);
       if (!corretor) break;
 
-      await this.prisma.lead.update({
-        where: { id: lead.id },
+      const claimed = await this.prisma.lead.updateMany({
+        where: { id: lead.id, baseFria: false, corretorId: null },
         data: {
           corretorId: corretor.id,
           equipeId: corretor.equipeId,
@@ -199,6 +202,7 @@ export class LeadDistribuicaoAutoService
           }),
         },
       });
+      if (claimed.count !== 1) continue;
 
       load.set(nextId, (load.get(nextId) ?? 0) + 1);
       counts.set(nextId, (counts.get(nextId) ?? 0) + 1);
@@ -217,7 +221,6 @@ export class LeadDistribuicaoAutoService
         quantidade,
         leadId: firstLead.get(corretorId) ?? null,
         leadIds: leadIds.get(corretorId),
-        whatsappPessoal: true,
       });
     }
 

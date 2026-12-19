@@ -5,11 +5,14 @@ import {
   IsEmail,
   IsEnum,
   IsIn,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator';
@@ -17,6 +20,7 @@ import {
   PASSWORD_REGEX,
   PASSWORD_RULE_MESSAGE,
 } from '../../config/security.constants';
+import { TrimPassword } from '../../common/utils/password-plain';
 
 export class CreateUserDto {
   @IsString()
@@ -34,6 +38,7 @@ export class CreateUserDto {
   @MaxLength(255)
   notifyEmail?: string | null;
 
+  @TrimPassword()
   @IsString()
   @MaxLength(72, { message: 'A senha deve ter no máximo 72 caracteres.' })
   @Matches(PASSWORD_REGEX, { message: PASSWORD_RULE_MESSAGE })
@@ -63,6 +68,13 @@ export class CreateUserDto {
   @IsString()
   @MaxLength(40)
   creci?: string;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0)
+  @Max(100)
+  comissaoPercentual?: number | null;
 
   @IsOptional()
   @IsString()
@@ -105,6 +117,7 @@ export class CreateUserDto {
       Role.analista,
       Role.treinee,
       Role.financeiro,
+      Role.rh,
       Role.assistente,
     ],
     {

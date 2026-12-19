@@ -4,9 +4,11 @@ import {
   IsDateString,
   IsIn,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -105,6 +107,7 @@ export class UpdateDocumentacaoDto {
   @ValidateIf((_, v) => v !== null && v !== undefined)
   @Transform(toOptionalInt)
   @IsInt({ message: 'VGV inválido.' })
+  @Max(2147483647, { message: 'VGV passa do limite permitido.' })
   @Min(0, { message: 'VGV não pode ser negativo.' })
   vgv?: number | null;
 
@@ -112,6 +115,10 @@ export class UpdateDocumentacaoDto {
   @ValidateIf((_, v) => v !== null && v !== undefined && v !== '')
   @IsUUID('4', { message: 'Proposta inválida.' })
   propostaId?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  vendaSemProposta?: boolean;
 
   @IsOptional()
   @IsString()
@@ -143,6 +150,10 @@ export class UpdateDocumentacaoDto {
   @IsOptional()
   @IsBoolean()
   temDependente?: boolean;
+
+  @IsOptional()
+  @IsObject()
+  jornada?: Record<string, string | null> | null;
 
   /** Data de cadastro retroativa (ISO). */
   @IsOptional()

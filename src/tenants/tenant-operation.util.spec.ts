@@ -18,6 +18,7 @@ describe('operações do tenant', () => {
     assert.equal(isTenantOperationEnabled({}, 'imoveisUsados'), false);
     assert.equal(isTenantOperationEnabled({}, 'locacao'), false);
     assert.equal(isTenantOperationEnabled({}, 'parcerias'), false);
+    assert.equal(isTenantOperationEnabled({}, 'rh'), true);
   });
 
   it('respeita true/false gravados no JSON', () => {
@@ -36,10 +37,18 @@ describe('operações do tenant', () => {
     const again = mergeOperationModules(stored, { captacao: true });
     assert.equal(again.captacao, true);
     assert.equal(again.funil, true);
+    const blocked = mergeOperationModules(
+      { locacao: true, parcerias: true },
+      { locacao: true, parcerias: true },
+    );
+    assert.equal(blocked.locacao, false);
+    assert.equal(blocked.parcerias, false);
   });
 
   it('mapeia APIs futuras para a operação', () => {
-    assert.equal(operationModuleForApiPath('/captacao/imoveis'), 'captacao');
+    assert.equal(operationModuleForApiPath('/captacao/imoveis'), null);
+    assert.equal(operationModuleForApiPath('/captacao/proprietarios'), null);
+    assert.equal(operationModuleForApiPath('/captacao'), 'captacao');
     assert.equal(operationModuleForApiPath('imoveis-usados'), 'imoveisUsados');
     assert.equal(
       operationModuleForApiPath('/imoveis-usados/interessados'),

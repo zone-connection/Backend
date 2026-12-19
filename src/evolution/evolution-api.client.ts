@@ -61,7 +61,13 @@ export class EvolutionApiClient {
     await this.request('POST', `/message/sendText/${encodeURIComponent(instanceName)}`, {
       number,
       text,
+      linkPreview: false,
     });
+  }
+
+  async ownerPhone(instanceName: string): Promise<string | null> {
+    const payload = await this.request('GET', '/instance/fetchInstances');
+    return phoneFromInstances(payload, instanceName);
   }
 
   private baseUrl(): string {
@@ -110,6 +116,42 @@ export class EvolutionApiClient {
     }
     return parsed;
   }
+}
+
+function phoneFromInstances(payload: unknown, instanceName: string): string | null {
+  const rows = instanceRows(payload);
+  for (const instance of rows) {
+    const name = stringField(instance, ['instanceName', 'name']);
+    if (name !== instanceName) continue;
+    const owner = stringField(instance, ['ownerJid', 'owner', 'wuid', 'number']);
+    if (!owner) return null;
+    const digits = owner.split('@')[0]?.replace(/\D/g, '') ?? '';
+    return digits.length >= 10 ? digits : null;
+  }
+  return null;
+}
+
+function instanceRows(payload: unknown): Record<string, unknown>[] {
+  const list = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object' && Array.isArray((payload as { instances?: unknown }).instances)
+      ? (payload as { instances: unknown[] }).instances
+      : [];
+  return list.flatMap((row) => {
+    if (!row || typeof row !== 'object') return [];
+    const record = row as Record<string, unknown>;
+    const nested = record.instance;
+    if (nested && typeof nested === 'object') return [nested as Record<string, unknown>];
+    return [record];
+  });
+}
+
+function stringField(record: Record<string, unknown>, keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value;
+  }
+  return '';
 }
 
 function safeJson(text: string): unknown {

@@ -106,6 +106,7 @@ export class ArquivosController {
     @Body('tagIds') tagIdsRaw: string,
     @Body('extraEntityType') extraEntityType?: ArquivoVinculoTipo,
     @Body('extraEntityId') extraEntityId?: string,
+    @Body('titular') titular?: string,
   ) {
     let tagIds: string[] = [];
     try {
@@ -125,6 +126,7 @@ export class ArquivosController {
       nomeExibicao: nome,
       categoria: categoria || ArquivoCategoria.outro,
       tagIds,
+      titular: titular === 'conjuge' ? 'conjuge' : 'proponente',
       extraVinculos:
         extraEntityType && extraEntityId
           ? [{ entityType: extraEntityType, entityId: extraEntityId }]

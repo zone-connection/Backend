@@ -72,6 +72,13 @@ export class CreateComissaoVendaAvulsaDto extends PremiacaoComissaoDto {
   @Max(100)
   percentualTributos!: number;
 
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  percentualIss?: number;
+
   @Type(() => Number)
   @IsNumber()
   @Min(0)
@@ -104,6 +111,10 @@ export class CreateComissaoVendaAvulsaDto extends PremiacaoComissaoDto {
   @IsString()
   @MaxLength(2000)
   observacao?: string;
+
+  @IsOptional()
+  @IsUUID()
+  notaFiscalId?: string;
 
   /** Quando true, cria uma ficha vendida em Documentação. Padrão: não cria. */
   @IsOptional()

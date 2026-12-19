@@ -7,10 +7,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { CatalogType, FunilTipo, Prisma, Role, TenantPlano, UserStatus } from '@prisma/client';
+import { CatalogType, FunilTipo, MfaAuditEvent, MfaDecision, Prisma, Role, TenantPlano, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { randomInt } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { nextUserCodigo } from '../common/utils/user-codigo';
 import { CreateTenantDto } from './dto/create-tenant.dto';
 import { CreateTenantAdminDto } from './dto/create-tenant-admin.dto';
 import { UpdateTenantDto } from './dto/update-tenant.dto';
@@ -25,6 +26,7 @@ import {
 } from '../common/utils/tenant-branding';
 import { publicUserSelect } from '../common/utils/user-select';
 import { SALT_ROUNDS } from '../config/security.constants';
+import { normalizePasswordPlain } from '../common/utils/password-plain';
 import {
   DEFAULT_FUNIL_NAME,
   DEFAULT_FUNNEL_STAGES,
@@ -62,6 +64,8 @@ const tenantAdminUserSelect = {
   email: true,
   role: true,
   status: true,
+  totpEnabledAt: true,
+  mfaDecision: true,
 } satisfies Prisma.UserSelect;
 
 const adminUsersInclude = {
@@ -250,6 +254,7 @@ export class TenantsService {
             role: Role.admin,
             status: UserStatus.ativo,
             cargo: 'Administrador',
+            codigo: await nextUserCodigo(tx, tenant.id),
           },
           select: publicUserSelect,
         });
@@ -273,10 +278,12 @@ export class TenantsService {
   async createInitialAdmin(tenantId: string, dto: CreateTenantAdminDto = {}) {
     await this.ensureExists(tenantId);
 
-    const userCount = await this.prisma.user.count({ where: { tenantId } });
-    if (userCount > 0) {
+    const adminCount = await this.prisma.user.count({
+      where: { tenantId, role: Role.admin },
+    });
+    if (adminCount > 0) {
       throw new ConflictException(
-        'Este tenant já possui usuários. Entre como admin do tenant para gerenciar a equipe.',
+        'Este tenant já possui um administrador.',
       );
     }
 
@@ -307,6 +314,7 @@ export class TenantsService {
             role: Role.admin,
             status: UserStatus.ativo,
             cargo: 'Administrador',
+            codigo: await nextUserCodigo(tx, tenantId),
           },
           select: publicUserSelect,
         });
@@ -408,7 +416,7 @@ export class TenantsService {
       );
     }
 
-    const chosen = password?.trim() || undefined;
+    const chosen = normalizePasswordPlain(password);
     const temporaryPassword = chosen ? undefined : this.generateTemporaryPassword();
     const hashed = await bcrypt.hash(chosen ?? temporaryPassword!, SALT_ROUNDS);
     const updated = await this.prisma.user.updateMany({
@@ -510,6 +518,59 @@ export class TenantsService {
     });
   }
 
+  /** Liga ou desliga a 2FA do administrador da imobiliária. Só o super admin chama. */
+  async setAdminMfa(tenantId: string, enabled: boolean) {
+    if (tenantId === PLATFORM_TENANT_ID) {
+      throw new BadRequestException(
+        'A autenticação do super admin não é alterada por aqui.',
+      );
+    }
+    await this.ensureExists(tenantId);
+    const admin = await this.prisma.user.findFirst({
+      where: { tenantId, role: Role.admin },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (!admin) {
+      throw new NotFoundException('Este tenant ainda não tem administrador.');
+    }
+
+    if (enabled) {
+      await this.prisma.user.update({
+        where: { id: admin.id },
+        data: admin.totpEnabledAt
+          ? { mfaDecision: MfaDecision.manter, mfaDecisionAt: new Date() }
+          : { mfaDecision: null, mfaDecisionAt: null, totpDisabledAt: null },
+      });
+      await this.prisma.userMfaAudit.create({
+        data: { userId: admin.id, event: MfaAuditEvent.ativacao },
+      });
+    } else {
+      await this.prisma.user.update({
+        where: { id: admin.id },
+        data: {
+          totpSecretEnc: null,
+          totpPendingEnc: null,
+          totpEnabledAt: null,
+          totpDisabledAt: new Date(),
+          totpLastStep: null,
+          mfaDecision: MfaDecision.recusar,
+          mfaDecisionAt: new Date(),
+          hashedRefreshToken: null,
+        },
+      });
+      await this.prisma.userMfaRecoveryCode.deleteMany({ where: { userId: admin.id } });
+      await this.prisma.userMfaAudit.create({
+        data: { userId: admin.id, event: MfaAuditEvent.desativacao },
+      });
+    }
+
+    const user = await this.prisma.user.findFirstOrThrow({
+      where: { id: admin.id },
+      select: tenantAdminUserSelect,
+    });
+    return user;
+  }
+
   /**
    * Remove o tenant e todos os dados vinculados (leads, usuários, financeiro…).
    * FKs Restrict impedem o cascade puro; apagamos o grafo na ordem certa.
@@ -531,7 +592,7 @@ export class TenantsService {
     try {
       await this.prisma.$transaction(
         async (tx) => {
-          await this.wipeTenantOwnedRows(tx, id);
+          await this.purgeTenantRows(tx, id);
           await tx.tenant.delete({ where: { id } });
         },
         { maxWait: 15_000, timeout: 180_000 },
@@ -554,99 +615,252 @@ export class TenantsService {
     return { id: tenant.id, name: tenant.name, slug: tenant.slug };
   }
 
-  /** Apaga o conteúdo do tenant antes do DELETE em `tenants`. */
-  private async wipeTenantOwnedRows(
-    tx: Prisma.TransactionClient,
-    tenantId: string,
-  ) {
-    await tx.presencaLancamento.deleteMany({ where: { tenantId } });
-    await tx.presencaTipo.deleteMany({ where: { tenantId } });
-    await tx.financeiroDespesa.updateMany({
-      where: { tenantId },
-      data: { origemId: null },
+  /**
+   * Apaga leads, equipe, financeiro e o restante do tenant.
+   * Mantém o administrador, o cadastro da imobiliária e as integrações
+   * já conectadas (Meta, OZap, Órulo, Grupo ZAP, autorização e webhook da API).
+   */
+  async purgeData(id: string) {
+    if (id === PLATFORM_TENANT_ID) {
+      throw new BadRequestException(
+        'O tenant interno da plataforma não pode ser limpo.',
+      );
+    }
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id },
+      select: { id: true, name: true, slug: true },
     });
-    await tx.financeiroRecebimento.updateMany({
-      where: { tenantId },
-      data: { origemId: null },
-    });
-    await tx.treinamentoLink.deleteMany({ where: { tenantId } });
-    await tx.treinamentoSecao.updateMany({
-      where: { tenantId },
-      data: { parentId: null },
-    });
-    await tx.treinamentoSecao.deleteMany({ where: { tenantId } });
+    if (!tenant) throw new NotFoundException('Tenant não encontrado.');
 
-    await tx.financeiroMovimento.deleteMany({ where: { tenantId } });
-    await tx.financeiroTitulo.deleteMany({ where: { tenantId } });
-    await tx.financeiroComissao.deleteMany({ where: { tenantId } });
-    await tx.financeiroDespesa.deleteMany({ where: { tenantId } });
-    await tx.financeiroRecebimento.deleteMany({ where: { tenantId } });
-    await tx.platformContrato.deleteMany({ where: { tenantId } });
-    await tx.platformFornecedorContrato.deleteMany({
-      where: { parceiro: { tenantId } },
-    });
-    await tx.financeiroDespesaTipo.deleteMany({ where: { tenantId } });
-    await tx.financeiroRecebimentoTipo.deleteMany({ where: { tenantId } });
-    await tx.financeiroCategoria.deleteMany({ where: { tenantId } });
-    await tx.financeiroParceiro.deleteMany({ where: { tenantId } });
+    await this.prisma.$transaction(
+      async (tx) => {
+        await this.purgeTenantRows(tx, id);
+      },
+      { maxWait: 15_000, timeout: 180_000 },
+    );
 
-    await tx.vendaUsadoPosVendaPendencia.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoPosVenda.deleteMany({ where: { tenantId } });
-    await tx.imovelChaveMovimento.deleteMany({ where: { tenantId } });
-    await tx.imovelChave.deleteMany({ where: { tenantId } });
-    await tx.muralChaveMovimento.deleteMany({ where: { tenantId } });
-    await tx.muralChave.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoDocumento.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoContrato.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoFechamento.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoNegociacaoMovimento.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoNegociacao.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoProposta.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoVisita.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoHistorico.deleteMany({ where: { tenantId } });
-    await tx.vendaUsadoVinculo.deleteMany({ where: { tenantId } });
-    await tx.vendaUsado.deleteMany({ where: { tenantId } });
-    await tx.interessadoUsado.deleteMany({ where: { tenantId } });
+    return { id: tenant.id, name: tenant.name, slug: tenant.slug };
+  }
 
-    await tx.captacaoHistorico.deleteMany({ where: { tenantId } });
-    await tx.captacao.deleteMany({ where: { tenantId } });
-    await tx.parceria.deleteMany({ where: { tenantId } });
-    await tx.imovelFoto.deleteMany({ where: { tenantId } });
-    await tx.imovel.deleteMany({ where: { tenantId } });
-    await tx.proprietarioPortalAcesso.deleteMany({ where: { tenantId } });
-    await tx.proprietario.deleteMany({ where: { tenantId } });
+  private async purgeTenantRows(tx: Prisma.TransactionClient, tenantId: string) {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        tenantId,
+      )
+    ) {
+      throw new BadRequestException('Tenant inválido.');
+    }
 
-    await tx.documentacao.deleteMany({ where: { tenantId } });
-    await tx.proposta.deleteMany({ where: { tenantId } });
-    await tx.analise.deleteMany({ where: { tenantId } });
-    await tx.leadPrazoAdiamento.deleteMany({ where: { tenantId } });
-    await tx.leadReatribuicao.deleteMany({ where: { tenantId } });
-    await tx.lead.deleteMany({ where: { tenantId } });
+    await tx.$executeRawUnsafe(`
+DO $purge$
+DECLARE
+  tid text := '${tenantId}';
+  n int;
+  moved int;
+  i int;
+  fk record;
+  r record;
+BEGIN
+  CREATE TEMP TABLE IF NOT EXISTS purge_reach (table_name text PRIMARY KEY) ON COMMIT DROP;
+  TRUNCATE purge_reach;
 
-    await tx.agendamento.deleteMany({ where: { tenantId } });
-    await tx.notificacao.deleteMany({ where: { tenantId } });
-    await tx.meta.deleteMany({ where: { tenantId } });
-    await tx.catalogItem.deleteMany({ where: { tenantId } });
-    await tx.construtora.deleteMany({ where: { tenantId } });
-    await tx.empreendimento.deleteMany({ where: { tenantId } });
-    await tx.localidade.deleteMany({ where: { tenantId } });
+  INSERT INTO purge_reach (table_name)
+  WITH RECURSIVE reach AS (
+    SELECT c.table_name
+    FROM information_schema.columns c
+    JOIN information_schema.tables t
+      ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+    WHERE c.table_schema = 'public'
+      AND c.column_name = 'tenantId'
+      AND t.table_type = 'BASE TABLE'
+      AND c.table_name <> 'tenants'
+    UNION
+    SELECT tc.table_name
+    FROM information_schema.table_constraints tc
+    JOIN information_schema.key_column_usage kcu
+      ON kcu.constraint_name = tc.constraint_name
+      AND kcu.table_schema = tc.table_schema
+    JOIN information_schema.constraint_column_usage ccu
+      ON ccu.constraint_name = tc.constraint_name
+      AND ccu.table_schema = tc.table_schema
+    JOIN reach parent_reach ON parent_reach.table_name = ccu.table_name
+    WHERE tc.constraint_type = 'FOREIGN KEY'
+      AND tc.table_schema = 'public'
+      AND tc.table_name <> 'tenants'
+  )
+  SELECT DISTINCT table_name FROM reach;
 
-    await tx.contracheque.deleteMany({ where: { tenantId } });
-    await tx.funcionario.deleteMany({ where: { tenantId } });
-    await tx.equipeFunil.deleteMany({ where: { tenantId } });
-    await tx.funil.deleteMany({ where: { tenantId } });
+  DELETE FROM purge_reach
+  WHERE table_name IN (
+    'tenant_meta_connections',
+    'tenant_ozap_connections',
+    'tenant_orulo_connections',
+    'tenant_grupozap_connections',
+    'api_autorizacoes',
+    'api_webhook_destinos'
+  );
 
-    await tx.tenantMetaConnection.deleteMany({ where: { tenantId } });
-    await tx.tenantOzapConnection.deleteMany({ where: { tenantId } });
-    await tx.tenantOruloConnection.deleteMany({ where: { tenantId } });
-    await tx.userSessionSegment.deleteMany({ where: { tenantId } });
+  UPDATE tenant_meta_connections
+  SET "connectedByUserId" = NULL
+  WHERE "tenantId" = tid
+    AND "connectedByUserId" IS NOT NULL;
 
-    await tx.user.updateMany({
-      where: { tenantId },
-      data: { equipeId: null },
-    });
-    await tx.equipe.deleteMany({ where: { tenantId } });
-    await tx.user.deleteMany({ where: { tenantId } });
+  BEGIN
+    EXECUTE 'SET LOCAL session_replication_role = replica';
+  EXCEPTION WHEN OTHERS THEN
+    NULL;
+  END;
+
+  FOR i IN 1..12 LOOP
+    moved := 0;
+
+    FOR fk IN
+      SELECT
+        tc.table_name AS child_table,
+        kcu.column_name AS child_column,
+        ccu.table_name AS parent_table,
+        ccu.column_name AS parent_column,
+        col.is_nullable
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON kcu.constraint_name = tc.constraint_name
+        AND kcu.table_schema = tc.table_schema
+        AND kcu.ordinal_position = 1
+      JOIN information_schema.constraint_column_usage ccu
+        ON ccu.constraint_name = tc.constraint_name
+        AND ccu.table_schema = tc.table_schema
+      JOIN information_schema.columns col
+        ON col.table_schema = tc.table_schema
+        AND col.table_name = tc.table_name
+        AND col.column_name = kcu.column_name
+      JOIN purge_reach child_reach ON child_reach.table_name = tc.table_name
+      JOIN purge_reach parent_reach ON parent_reach.table_name = ccu.table_name
+      WHERE tc.constraint_type = 'FOREIGN KEY'
+        AND tc.table_schema = 'public'
+        AND col.is_nullable = 'YES'
+    LOOP
+      BEGIN
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = fk.child_table
+            AND column_name = 'tenantId'
+        ) THEN
+          EXECUTE format(
+            'UPDATE %I SET %I = NULL WHERE "tenantId" = $1 AND %I IS NOT NULL',
+            fk.child_table, fk.child_column, fk.child_column
+          ) USING tid;
+        ELSE
+          EXECUTE format(
+            'UPDATE %I AS c SET %I = NULL FROM %I AS p WHERE c.%I = p.%I AND p."tenantId" = $1',
+            fk.child_table, fk.child_column, fk.parent_table, fk.child_column, fk.parent_column
+          ) USING tid;
+        END IF;
+        GET DIAGNOSTICS n = ROW_COUNT;
+        moved := moved + n;
+      EXCEPTION WHEN OTHERS THEN
+        NULL;
+      END;
+    END LOOP;
+
+    FOR fk IN
+      SELECT
+        tc.table_name AS child_table,
+        kcu.column_name AS child_column,
+        ccu.table_name AS parent_table,
+        ccu.column_name AS parent_column
+      FROM information_schema.table_constraints tc
+      JOIN information_schema.key_column_usage kcu
+        ON kcu.constraint_name = tc.constraint_name
+        AND kcu.table_schema = tc.table_schema
+        AND kcu.ordinal_position = 1
+      JOIN information_schema.constraint_column_usage ccu
+        ON ccu.constraint_name = tc.constraint_name
+        AND ccu.table_schema = tc.table_schema
+      JOIN purge_reach child_reach ON child_reach.table_name = tc.table_name
+      WHERE tc.constraint_type = 'FOREIGN KEY'
+        AND tc.table_schema = 'public'
+        AND ccu.table_name <> 'tenants'
+        AND EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = ccu.table_name
+            AND column_name = 'tenantId'
+        )
+    LOOP
+      BEGIN
+        EXECUTE format(
+          'DELETE FROM %I AS c USING %I AS p WHERE c.%I = p.%I AND p."tenantId" = $1',
+          fk.child_table, fk.parent_table, fk.child_column, fk.parent_column
+        ) USING tid;
+        GET DIAGNOSTICS n = ROW_COUNT;
+        moved := moved + n;
+      EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+      END;
+    END LOOP;
+
+    FOR r IN
+      SELECT c.table_name
+      FROM information_schema.columns c
+      JOIN purge_reach reach ON reach.table_name = c.table_name
+      WHERE c.table_schema = 'public' AND c.column_name = 'tenantId'
+    LOOP
+      BEGIN
+        IF r.table_name = 'users' THEN
+          EXECUTE 'DELETE FROM users WHERE "tenantId" = $1 AND role <> ''admin''' USING tid;
+        ELSE
+          EXECUTE format('DELETE FROM %I WHERE "tenantId" = $1', r.table_name) USING tid;
+        END IF;
+        GET DIAGNOSTICS n = ROW_COUNT;
+        moved := moved + n;
+      EXCEPTION WHEN foreign_key_violation THEN
+        NULL;
+      END;
+    END LOOP;
+
+    EXIT WHEN moved = 0;
+  END LOOP;
+
+  CREATE TEMP TABLE IF NOT EXISTS purge_leftover (
+    table_name text,
+    remaining int
+  ) ON COMMIT DROP;
+  TRUNCATE purge_leftover;
+
+  FOR r IN
+    SELECT c.table_name
+    FROM information_schema.columns c
+    JOIN purge_reach reach ON reach.table_name = c.table_name
+    WHERE c.table_schema = 'public' AND c.column_name = 'tenantId'
+  LOOP
+    IF r.table_name = 'users' THEN
+      EXECUTE 'SELECT count(*)::int FROM users WHERE "tenantId" = $1 AND role <> ''admin'''
+        INTO n USING tid;
+    ELSE
+      EXECUTE format('SELECT count(*)::int FROM %I WHERE "tenantId" = $1', r.table_name)
+        INTO n USING tid;
+    END IF;
+    IF n > 0 THEN
+      INSERT INTO purge_leftover (table_name, remaining) VALUES (r.table_name, n);
+    END IF;
+  END LOOP;
+END
+$purge$;
+    `);
+
+    const leftover = await tx.$queryRawUnsafe<
+      Array<{ table_name: string; remaining: number }>
+    >(`SELECT table_name, remaining FROM purge_leftover`);
+    if (leftover.length > 0) {
+      const detail = leftover
+        .map((row) => `${row.table_name} (${row.remaining})`)
+        .join(', ');
+      this.logger.error(`Limpeza incompleta do tenant ${tenantId}: ${detail}`);
+      throw new ConflictException(
+        `Não foi possível limpar todos os vínculos (${detail}).`,
+      );
+    }
   }
 
   /**
@@ -701,6 +915,7 @@ export class TenantsService {
           cargo: dto.cargo,
           role: dto.role,
           status: dto.status ?? UserStatus.ativo,
+          codigo: await nextUserCodigo(tx, tenantId),
         },
         select: publicUserSelect,
       });
@@ -793,6 +1008,20 @@ export class TenantsService {
           iaBotEnabled: planFields.iaBotEnabled,
           tarefasEnabled: dto.tarefasEnabled ?? current.tarefasEnabled,
           ...(dto.isTest !== undefined ? { isTest: dto.isTest } : {}),
+          ...(dto.mensalidadeVencimento !== undefined
+            ? {
+                mensalidadeVencimento: dto.mensalidadeVencimento
+                  ? new Date(`${dto.mensalidadeVencimento}T12:00:00.000Z`)
+                  : null,
+                mensalidadeAvisoPara: null,
+              }
+            : {}),
+          ...(dto.mensalidadeResponsavelEmail !== undefined
+            ? {
+                mensalidadeResponsavelEmail:
+                  dto.mensalidadeResponsavelEmail?.trim().toLowerCase() ?? '',
+              }
+            : {}),
           ...(logoChanged
             ? { primaryColor, logoPublicId: null }
             : {}),
@@ -1037,11 +1266,7 @@ export class TenantsService {
       });
     }
 
-    for (const tipo of [
-      FunilTipo.captacao,
-      FunilTipo.venda_usados,
-      FunilTipo.pos_venda,
-    ] as const) {
+    for (const tipo of [FunilTipo.captacao] as const) {
       const exists = await tx.funil.findFirst({
         where: { tenantId, tipo },
         select: { id: true },
@@ -1166,6 +1391,15 @@ export class TenantsService {
         ...(dto.pix !== undefined ? { pix: dto.pix.trim() } : {}),
         ...(dto.representanteLegal !== undefined
           ? { representanteLegal: dto.representanteLegal.trim() }
+          : {}),
+        ...(dto.emailOperacional !== undefined
+          ? { emailOperacional: dto.emailOperacional }
+          : {}),
+        ...(dto.exibirPrevisaoSubordinados !== undefined
+          ? { exibirPrevisaoSubordinados: dto.exibirPrevisaoSubordinados }
+          : {}),
+        ...(dto.leadsAtrasadosLimite !== undefined
+          ? { leadsAtrasadosLimite: dto.leadsAtrasadosLimite }
           : {}),
       },
       select: tenantBrandingSelect,
@@ -1353,6 +1587,8 @@ export class TenantsService {
       corretoresCriamPropostas: modules.corretoresCriamPropostas === true,
       muralChaves: modules.muralChaves === true,
       fichaAnaliseGuiada: modules.fichaAnaliseGuiada === true,
+      vendaDiretaFunil: modules.vendaDiretaFunil === true,
+      leadsFrios: modules.leadsFrios === true,
     };
   }
 
@@ -1383,6 +1619,7 @@ export class TenantsService {
       imoveisUsados: dto.imoveisUsados,
       locacao: dto.locacao,
       parcerias: dto.parcerias,
+      rh: dto.rh,
     });
     if (typeof dto.hideClientesNav === 'boolean') {
       merged.hideClientesNav = dto.hideClientesNav;
@@ -1404,8 +1641,21 @@ export class TenantsService {
     }
     if (typeof dto.fichaAnaliseGuiada === 'boolean') {
       merged.fichaAnaliseGuiada = dto.fichaAnaliseGuiada;
+      if (dto.fichaAnaliseGuiada) merged.vendaDiretaFunil = false;
+    }
+    if (typeof dto.vendaDiretaFunil === 'boolean') {
+      merged.vendaDiretaFunil = dto.vendaDiretaFunil;
+      if (dto.vendaDiretaFunil) merged.fichaAnaliseGuiada = false;
+    }
+    if (typeof dto.leadsFrios === 'boolean') {
+      merged.leadsFrios = dto.leadsFrios;
     }
     const modules = applyPlanoModules(tenant.plano, merged);
+    if (modules.vendaDiretaFunil === true) {
+      modules.fichaAnaliseGuiada = false;
+    } else if (modules.fichaAnaliseGuiada === true) {
+      modules.vendaDiretaFunil = false;
+    }
 
     await this.prisma.tenant.update({
       where: { id: tenantId },
@@ -1422,6 +1672,8 @@ export class TenantsService {
       corretoresCriamPropostas: modules.corretoresCriamPropostas === true,
       muralChaves: modules.muralChaves === true,
       fichaAnaliseGuiada: modules.fichaAnaliseGuiada === true,
+      vendaDiretaFunil: modules.vendaDiretaFunil === true,
+      leadsFrios: modules.leadsFrios === true,
     };
   }
 

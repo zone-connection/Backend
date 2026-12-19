@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -53,6 +54,13 @@ export class TenantsController {
     return this.tenantsService.create(dto);
   }
 
+  /** Apaga os dados do tenant e mantém o cadastro da imobiliária. */
+  @Post(':id/purge-data')
+  @Roles(Role.super_admin)
+  purgeData(@Param('id', ParseUUIDPipe) id: string) {
+    return this.tenantsService.purgeData(id);
+  }
+
   /** Popula o tenant com dados fictícios variados (demonstração). */
   @Post(':id/demo-data')
   populateDemoData(
@@ -103,6 +111,17 @@ export class TenantsController {
     @Body() dto: ResetUserPasswordDto,
   ) {
     return this.tenantsService.resetAdminPassword(id, dto.password);
+  }
+
+  @Post(':id/admin/mfa')
+  setAdminMfa(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: { enabled?: boolean },
+  ) {
+    if (typeof body.enabled !== 'boolean') {
+      throw new BadRequestException('Informe se a autenticação deve ficar ativa.');
+    }
+    return this.tenantsService.setAdminMfa(id, body.enabled);
   }
 
   @Patch(':id/admin')

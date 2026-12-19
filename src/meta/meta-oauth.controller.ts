@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Role } from '@prisma/client';
 import type { Request, Response } from 'express';
@@ -8,6 +8,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { CompleteMetaOAuthDto } from './dto/complete-meta-oauth.dto';
+import { SaveMetaRhFormsDto } from './dto/save-meta-rh-forms.dto';
 import { MetaOAuthService } from './meta-oauth.service';
 
 @Controller('integrations/meta')
@@ -62,6 +63,23 @@ export class MetaOAuthController {
     @Body() dto: CompleteMetaOAuthDto,
   ) {
     return this.metaOAuth.complete(user, dto);
+  }
+
+  @Get('forms')
+  @UseGuards(RolesGuard)
+  @Roles(Role.admin, Role.gerente, Role.super_admin)
+  forms(@CurrentUser() user: AuthenticatedUser) {
+    return this.metaOAuth.listForms(user);
+  }
+
+  @Put('forms/rh')
+  @UseGuards(RolesGuard)
+  @Roles(Role.admin, Role.gerente, Role.super_admin)
+  saveRhForms(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: SaveMetaRhFormsDto,
+  ) {
+    return this.metaOAuth.saveRhForms(user, dto);
   }
 
   @Post('disconnect')

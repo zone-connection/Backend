@@ -52,6 +52,7 @@ const eventSelect = {
   textoAnterior: true,
   stageAnterior: true,
   stageNovo: true,
+  tipo: true,
   origem: true,
   createdAt: true,
   editedAt: true,
@@ -135,6 +136,27 @@ export class TriagemService {
       orderBy: { createdAt: 'desc' },
     });
 
+    const inscricoes = await this.prisma.leadInscricaoCampanha
+      .findMany({
+        where: { leadId, tenantId: requireTenantId(requester) },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, campanha: true, origem: true, createdAt: true },
+      })
+      .catch(() => []);
+
+    const inscricaoEvents = inscricoes.map((item) => ({
+      id: item.id,
+      leadId,
+      texto: `Nova inscrição na campanha ${item.campanha}. Origem: ${item.origem}.`,
+      textoAnterior: null,
+      stageAnterior: null,
+      stageNovo: null,
+      origem: 'manual' as const,
+      createdAt: item.createdAt,
+      editedAt: null,
+      autor: { id: 'campanha', name: 'Campanha' },
+    }));
+
     return {
       lead: {
         id: lead.id,
@@ -146,7 +168,9 @@ export class TriagemService {
         origemAtrasoLiberacao: lead.origemAtrasoLiberacao,
         triagemOrigemHerdada: lead.triagemOrigemHerdada,
       },
-      events,
+      events: [...events, ...inscricaoEvents].sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+      ),
     };
   }
 
@@ -251,6 +275,7 @@ export class TriagemService {
         ...(shouldUpdateStage && targetStage ? { stage: targetStage } : {}),
         ...timing,
         lastTriagemAt: now,
+        historicoPendente: dto.automatico === true,
       },
     });
 
@@ -263,6 +288,7 @@ export class TriagemService {
             origem,
             hops,
             now,
+            tipo: dto.tipo ?? null,
           })
         : [
             await this.prisma.triagemEvent.create({
@@ -272,6 +298,7 @@ export class TriagemService {
                 texto,
                 stageAnterior,
                 stageNovo,
+                tipo: dto.tipo ?? null,
                 origem,
               },
               select: eventSelect,
@@ -536,6 +563,7 @@ export class TriagemService {
     origem: TriagemOrigem;
     hops: StageHop[];
     now: Date;
+    tipo?: string | null;
   }) {
     const useAutoForAll = isAutoAvancoTexto(input.texto);
     const created = [];
@@ -550,6 +578,7 @@ export class TriagemService {
             texto: isLast && !useAutoForAll ? input.texto : hopAutoTexto(hop),
             stageAnterior: hop.fromSlug,
             stageNovo: hop.toSlug,
+            tipo: isLast && !useAutoForAll ? input.tipo ?? null : null,
             origem: input.origem,
             createdAt: new Date(input.now.getTime() + i),
           },

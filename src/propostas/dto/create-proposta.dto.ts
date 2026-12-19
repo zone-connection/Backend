@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -272,6 +273,38 @@ export class CreatePropostaDto {
   intercaladas?: number[];
 
   @IsOptional()
+  @Transform(toIntArray)
+  @IsArray({ message: "Sinais deve ser uma lista." })
+  @IsInt({ each: true, message: "Sinal inválido." })
+  @Min(0, { each: true })
+  sinais?: number[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  sinaisDatas?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  sinaisNomes?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  intercaladasDatas?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  preChavesDatas?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  posChavesDatas?: string[];
+
+  @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== undefined)
   @Transform(toOptionalInt)
   @IsInt({ message: "FGTS inválido." })
@@ -326,4 +359,62 @@ export class CreatePropostaDto {
   @IsString()
   @MaxLength(2000)
   observacao?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @Transform(toOptionalInt)
+  @IsInt({ message: 'ITBI inválido.' })
+  @Min(0)
+  itbi?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  itbiGratis?: boolean;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @Transform(toOptionalInt)
+  @IsInt({ message: 'Registro inválido.' })
+  @Min(0)
+  registro?: number | null;
+
+  @IsOptional()
+  @IsBoolean()
+  registroGratis?: boolean;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @Transform(toOptionalInt)
+  @IsInt({ message: 'TAC inválida.' })
+  @Min(0)
+  tac?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @Transform(toOptionalInt)
+  @IsInt({ message: 'INCC inválido.' })
+  @Min(0)
+  incc?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @Transform(toOptionalInt)
+  @IsInt({ message: 'Quantidade de meses inválida.' })
+  @Min(0)
+  @Max(360)
+  evolucaoParcelas?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @Transform(toOptionalInt)
+  @IsInt({ message: 'Mês inicial inválido.' })
+  @Min(0)
+  evolucaoInicial?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @Transform(toOptionalInt)
+  @IsInt({ message: 'Mês final inválido.' })
+  @Min(0)
+  evolucaoFinal?: number | null;
 }

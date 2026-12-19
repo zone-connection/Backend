@@ -28,6 +28,7 @@ import {
   type TenantBranding,
 } from '../common/utils/tenant-branding';
 import { normalizeCor } from '../common/utils/cor';
+import { AccountMailService } from '../mailer/account-mail.service';
 import { MfaService } from './mfa/mfa.service';
 import {
   isDeliverableEmail,
@@ -42,6 +43,7 @@ import {
   SALT_ROUNDS,
 } from '../config/security.constants';
 import { formatLockoutWait, lockoutWaitMinutes } from './login-lockout';
+import { normalizePasswordPlain } from '../common/utils/password-plain';
 import { JwtPayload } from './strategies/jwt.strategy';
 import { UpdateAppearanceDto } from './dto/update-appearance.dto';
 import { sanitizeUserPermissions } from '../common/utils/user-permissions';
@@ -105,6 +107,7 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly presence: PresenceService,
     private readonly media: MediaService,
+    private readonly accountMail: AccountMailService,
     private readonly mfa: MfaService,
   ) {}
 
@@ -115,6 +118,7 @@ export class AuthService {
     tenantSlug?: string,
   ): Promise<LoginOutcome> {
     const normalizedEmail = email.toLowerCase().trim();
+    password = normalizePasswordPlain(password) ?? password;
 
     // O bloqueio é contado por e-mail na trilha de auditoria — vale também
     // para e-mails inexistentes, então a resposta é idêntica nos dois casos
@@ -464,6 +468,12 @@ export class AuthService {
           : null
         : undefined;
     const notifyEmail = this.requireNotifyEmail(dto.notifyEmail);
+    const whatsapp =
+      dto.whatsapp !== undefined
+        ? dto.whatsapp?.trim()
+          ? dto.whatsapp.trim()
+          : null
+        : undefined;
 
     await this.prisma.user.update({
       where: { id: userId },
@@ -484,6 +494,7 @@ export class AuthService {
             }
           : {}),
         ...(notifyEmail !== undefined ? { notifyEmail } : {}),
+        ...(whatsapp !== undefined ? { whatsapp } : {}),
       },
     });
 
@@ -560,12 +571,15 @@ export class AuthService {
       throw new UnauthorizedException('Usuário não encontrado.');
     }
 
-    const matches = await bcrypt.compare(currentPassword, user.password);
+    const current = normalizePasswordPlain(currentPassword) ?? currentPassword;
+    const next = normalizePasswordPlain(newPassword) ?? newPassword;
+
+    const matches = await bcrypt.compare(current, user.password);
     if (!matches) {
       throw new UnauthorizedException('Senha atual incorreta.');
     }
 
-    if (await bcrypt.compare(newPassword, user.password)) {
+    if (await bcrypt.compare(next, user.password)) {
       throw new UnauthorizedException(
         'A nova senha deve ser diferente da atual.',
       );
@@ -575,8 +589,12 @@ export class AuthService {
     await this.prisma.user.update({
       where: { id: userId },
       data: {
-        password: await bcrypt.hash(newPassword, SALT_ROUNDS),
+        password: await bcrypt.hash(next, SALT_ROUNDS),
         hashedRefreshToken: null,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        passwordResetToken: null,
+        passwordResetExpires: null,
       },
     });
   }
@@ -608,6 +626,13 @@ export class AuthService {
         passwordResetToken: hashedToken,
         passwordResetExpires: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
       },
+    });
+
+    await this.accountMail.sendForgotPassword({
+      name: user.name,
+      email: user.email,
+      notifyEmail: user.notifyEmail,
+      token: rawToken,
     });
 
     const isProd = this.config.get<string>('NODE_ENV') === 'production';
@@ -776,6 +801,8 @@ export class AuthService {
       dataNascimento: user.dataNascimento,
       cargo: user.cargo,
       creci: user.creci,
+      comissaoPercentual: user.comissaoPercentual,
+      codigo: user.codigo,
       cpf: user.cpf,
       rg: user.rg,
       endereco: user.endereco,

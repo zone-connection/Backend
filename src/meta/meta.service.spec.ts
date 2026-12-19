@@ -56,6 +56,13 @@ function createService(opts: {
   duplicateDelivery?: boolean;
   existingLink?: { leadId: string } | null;
   existingLeadgenIds?: string[];
+  existingLeads?: Array<{
+    id: string;
+    tipoRenda?: string | null;
+    [key: string]: unknown;
+  }>;
+  reengajamentos?: string[];
+  leadUpdates?: Record<string, unknown>[];
 }) {
   const createdLeads: unknown[] = [];
   const deletedKeys: string[] = [];
@@ -102,18 +109,35 @@ function createService(opts: {
     },
     lead: {
       findFirst: async () => null,
+      findMany: async () => opts.existingLeads ?? [],
+      findUnique: async (args: { where: { id: string } }) => {
+        const row = (opts.existingLeads ?? []).find(
+          (lead) => lead.id === args.where.id,
+        );
+        if (!row) return null;
+        return { tipoRenda: row.tipoRenda ?? null };
+      },
       create: async (args: { data: Record<string, unknown> }) => {
         const row = { id: 'crm-lead-1', tags: [], ...args.data };
         createdLeads.push(row);
         return row;
       },
-      update: async () => ({}),
+      update: async (args: { data: Record<string, unknown> }) => {
+        opts.leadUpdates?.push(args.data);
+        return {};
+      },
     },
     empreendimento: {
       findFirst: async () => null,
     },
     leadEmpreendimentoInteresse: {
       create: async () => ({}),
+    },
+    leadInscricaoCampanha: {
+      create: async () => ({ id: 'inscricao-1' }),
+    },
+    leadReatribuicao: {
+      findFirst: async () => null,
     },
   };
 
@@ -150,11 +174,26 @@ function createService(opts: {
     prisma as never,
     { get: () => undefined } as never,
     graphApi as unknown as MetaGraphApiService,
-    { notifyNewLead: async () => undefined } as never,
+    {
+      notifyNewLead: async () => undefined,
+      notifyReengajamento: async (params: { userId: string }) => {
+        opts.reengajamentos?.push(params.userId);
+      },
+    } as never,
     {
       comercialPlacement: async () => ({ funilId: 'funil-1', stage: 'novo' }),
     } as never,
     { atribuirNovoLead: async () => undefined } as never,
+    {
+      isRhForm: async () => false,
+      candidatoIdByLeadgen: async () => null,
+      settle: async () => ({
+        candidatoId: 'cand-1',
+        created: true,
+        reengaged: false,
+        duplicate: false,
+      }),
+    } as never,
   );
 
   return { service, createdLeads, deletedKeys, upserts };
@@ -305,6 +344,67 @@ describe('MetaService.handleWebhook', () => {
     assert.deepEqual(result, { ok: true, leadIds: [] });
   });
 
+  it('reinscrição de cliente já cadastrado não cria outro lead e avisa o corretor', async () => {
+    const reengajamentos: string[] = [];
+    const { service, createdLeads, upserts } = createService({
+      connection: { tenantId: TENANT_ID, pageAccessToken: 'page-token' },
+      existingLeads: [
+        {
+          id: 'lead-antigo',
+          nome: 'Ana Silva',
+          telefone: '(11) 99999-8888',
+          origem: 'Facebook Ads',
+          cidade: 'São Paulo',
+          corretorId: 'corretor-1',
+          perdidoAt: null,
+          tags: [],
+          createdAt: new Date('2026-11-01T00:00:00.000Z'),
+          metaLink: { id: 'link-1' },
+        },
+      ],
+      reengajamentos,
+    });
+    const result = await service.handleWebhook(payload());
+    assert.equal(createdLeads.length, 0);
+    assert.equal(upserts.length, 0);
+    assert.deepEqual(reengajamentos, ['corretor-1']);
+    assert.deepEqual(result, { ok: true, leadIds: ['lead-antigo'] });
+  });
+
+  it('reinscrição preenche tipo de renda quando o lead ainda não tem', async () => {
+    const leadUpdates: Record<string, unknown>[] = [];
+    const { service, createdLeads } = createService({
+      connection: { tenantId: TENANT_ID, pageAccessToken: 'page-token' },
+      existingLeads: [
+        {
+          id: 'lead-antigo',
+          nome: 'Ana Silva',
+          telefone: '(11) 99999-8888',
+          origem: 'Facebook Ads',
+          cidade: 'São Paulo',
+          corretorId: 'corretor-1',
+          perdidoAt: null,
+          tags: [],
+          tipoRenda: null,
+          createdAt: new Date('2026-11-01T00:00:00.000Z'),
+          metaLink: { id: 'link-1' },
+        },
+      ],
+      graphLead: {
+        id: LEADGEN_ID,
+        field_data: [
+          { name: 'full_name', values: ['Ana Silva'] },
+          { name: 'phone_number', values: ['11999998888'] },
+          { name: 'Qual o tipo da sua renda?', values: ['CLT'] },
+        ],
+      },
+      leadUpdates,
+    });
+    await service.handleWebhook(payload());
+    assert.equal(createdLeads.length, 0);
+    assert.deepEqual(leadUpdates, [{ tipoRenda: 'CLT' }]);
+  });
+
   it('ping dummy da ferramenta de teste: cria lead sem chamar Graph API', async () => {
     const { service, createdLeads } = createService({
       connection: { tenantId: TENANT_ID, pageAccessToken: 'page-token' },
@@ -348,6 +448,82 @@ describe('MetaService.syncActiveConnections', () => {
     assert.equal(result.skipped, 1);
     assert.equal(createdLeads.length, 1);
     assert.equal((createdLeads[0] as { nome: string }).nome, 'Carmen Guimaraes');
+  });
+
+  it('formulário marcado como RH cria candidato e não cria lead comercial', async () => {
+    const createdLeads: unknown[] = [];
+    const settled: string[] = [];
+    const prisma = {
+      tenantMetaConnection: {
+        findFirst: async () => ({
+          tenantId: TENANT_ID,
+          pageAccessToken: 'page-token',
+        }),
+        findMany: async () => [],
+      },
+      metaWebhookDelivery: {
+        create: async () => ({ id: 'delivery-1' }),
+        delete: async () => ({}),
+      },
+      leadMetaLink: {
+        findUnique: async () => null,
+        upsert: async () => ({}),
+      },
+      lead: {
+        create: async (args: { data: Record<string, unknown> }) => {
+          createdLeads.push(args.data);
+          return { id: 'crm-lead-1', ...args.data };
+        },
+      },
+    };
+    const service = new MetaService(
+      prisma as never,
+      { get: () => undefined } as never,
+      {
+        fetchLead: async () => ({
+          id: LEADGEN_ID,
+          form_id: 'form-rh',
+          field_data: [
+            { name: 'full_name', values: ['Ana Silva'] },
+            { name: 'phone_number', values: ['11999998888'] },
+          ],
+        }),
+        fetchAdAttribution: async () => ({
+          campaignId: 'camp-rh',
+          campaignName: 'Recrutamento de corretores',
+          adId: null,
+          adName: null,
+          formId: 'form-rh',
+          formName: 'Quero ser corretor',
+          costPerLead: null,
+          costCurrency: 'BRL',
+        }),
+      } as never,
+      { notifyNewLead: async () => undefined } as never,
+      { comercialPlacement: async () => ({ funilId: 'funil-1', stage: 'novo' }) } as never,
+      { atribuirNovoLead: async () => undefined } as never,
+      {
+        isRhForm: async (_tenantId: string, formId?: string | null) =>
+          formId === 'form-rh',
+        candidatoIdByLeadgen: async () => null,
+        settle: async (params: { leadgenId: string }) => {
+          settled.push(params.leadgenId);
+          return {
+            candidatoId: 'cand-1',
+            created: true,
+            reengaged: false,
+            duplicate: false,
+          };
+        },
+      } as never,
+    );
+
+    const rhPayload = payload();
+    rhPayload.entry[0].changes[0].value.form_id = 'form-rh';
+    const result = await service.handleWebhook(rhPayload);
+    assert.deepEqual(result, { ok: true, leadIds: ['cand-1'] });
+    assert.equal(createdLeads.length, 0);
+    assert.deepEqual(settled, [LEADGEN_ID]);
   });
 
   it('não reimporta leadgen já vinculado', async () => {

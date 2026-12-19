@@ -26,6 +26,7 @@ import {
   resolveMetaAppId,
 } from './meta-oauth.util';
 import { requireTenantId } from '../common/utils/tenant';
+import { SaveMetaRhFormsDto } from './dto/save-meta-rh-forms.dto';
 
 const SCOPES = [
   'pages_show_list',
@@ -328,6 +329,72 @@ export class MetaOAuthService {
     return this.status(user);
   }
 
+  async listForms(user: AuthenticatedUser) {
+    this.assertCanManage(user);
+    const tenantId = requireTenantId(user);
+    const connection = await this.prisma.tenantMetaConnection.findFirst({
+      where: { tenantId, ativo: true },
+      orderBy: { updatedAt: 'desc' },
+      select: { pageId: true, pageAccessToken: true },
+    });
+    if (!connection) {
+      throw new BadRequestException('Conecte o Facebook antes de listar os formulários.');
+    }
+    const token = decryptPageAccessToken(
+      connection.pageAccessToken,
+      metaTokenKey(this.config),
+    );
+    const forms = await this.graphApi.listLeadgenForms(connection.pageId, token);
+    const marcados = await this.prisma.tenantMetaRhForm.findMany({
+      where: { tenantId, pageId: connection.pageId },
+      select: { formId: true },
+    });
+    const rhIds = new Set(marcados.map((row) => row.formId));
+    return forms.map((form) => ({
+      id: form.id,
+      name: form.name?.trim() || form.id,
+      status: form.status ?? null,
+      destino: rhIds.has(form.id) ? ('rh' as const) : ('comercial' as const),
+    }));
+  }
+
+  async saveRhForms(user: AuthenticatedUser, dto: SaveMetaRhFormsDto) {
+    this.assertCanManage(user);
+    const tenantId = requireTenantId(user);
+    const connection = await this.prisma.tenantMetaConnection.findFirst({
+      where: { tenantId, ativo: true },
+      orderBy: { updatedAt: 'desc' },
+      select: { pageId: true },
+    });
+    if (!connection) {
+      throw new BadRequestException('Conecte o Facebook antes de marcar os formulários.');
+    }
+    const unicos = new Map<string, string>();
+    for (const item of dto.forms ?? []) {
+      const formId = item.formId.trim();
+      if (!formId) continue;
+      unicos.set(formId, item.formName?.trim() || '');
+    }
+    await this.prisma.$transaction([
+      this.prisma.tenantMetaRhForm.deleteMany({
+        where: { tenantId, pageId: connection.pageId },
+      }),
+      ...(unicos.size
+        ? [
+            this.prisma.tenantMetaRhForm.createMany({
+              data: [...unicos.entries()].map(([formId, formName]) => ({
+                tenantId,
+                pageId: connection.pageId,
+                formId,
+                formName,
+              })),
+            }),
+          ]
+        : []),
+    ]);
+    return this.listForms(user);
+  }
+
   async disconnect(user: AuthenticatedUser) {
     this.assertCanManage(user);
     const tenantId = requireTenantId(user);
@@ -339,6 +406,7 @@ export class MetaOAuthService {
       const token = decryptPageAccessToken(row.pageAccessToken, key);
       await this.graphApi.unsubscribePageApp(row.pageId, token);
     }
+    await this.prisma.tenantMetaRhForm.deleteMany({ where: { tenantId } });
     await this.prisma.tenantMetaConnection.deleteMany({ where: { tenantId } });
     await this.clearPending(tenantId, user.id);
     return { ok: true };

@@ -20,6 +20,7 @@ import { AuthenticatedUser } from "../common/types/authenticated-user";
 import { imageUploadInterceptor } from "../media/media.constants";
 import { CreateConstrutoraDto } from "./dto/create-construtora.dto";
 import { UpdateConstrutoraDto } from "./dto/update-construtora.dto";
+import { ImportarConstrutorasDto } from "./dto/importar-construtoras.dto";
 import { QueryConstrutorasDto } from "./dto/query-construtoras.dto";
 import { QueryVendasPeriodoDto } from "./dto/query-vendas-periodo.dto";
 import { ConstrutorasService } from "./construtoras.service";
@@ -71,6 +72,15 @@ export class ConstrutorasController {
     @CurrentUser() requester: AuthenticatedUser,
   ) {
     return this.construtorasService.findOne(id, requester);
+  }
+
+  @Post("importar")
+  @Roles(...IMAGE_ROLES)
+  importar(
+    @Body() dto: ImportarConstrutorasDto,
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.construtorasService.importar(dto, requester);
   }
 
   @Post()

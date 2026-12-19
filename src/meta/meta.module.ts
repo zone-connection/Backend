@@ -10,9 +10,16 @@ import { MetaService } from './meta.service';
 import { LeadNotifyModule } from '../lead-notify/lead-notify.module';
 import { FunisModule } from '../funis/funis.module';
 import { LeadFilaModule } from '../leads/lead-fila.module';
+import { RhModule } from '../rh/rh.module';
 
 @Module({
-  imports: [JwtModule.register({}), LeadNotifyModule, FunisModule, LeadFilaModule],
+  imports: [
+    JwtModule.register({}),
+    LeadNotifyModule,
+    FunisModule,
+    LeadFilaModule,
+    RhModule,
+  ],
   controllers: [MetaController, MetaOAuthController],
   providers: [
     MetaService,

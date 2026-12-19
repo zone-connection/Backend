@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { LeadsController } from './leads.controller';
+import { LeadsFriosController } from './leads-frios.controller';
+import { LeadsFriosService } from './leads-frios.service';
 import { LeadsService } from './leads.service';
 import { CatalogModule } from '../catalog/catalog.module';
 import { EquipesModule } from '../equipes/equipes.module';
@@ -15,6 +17,7 @@ import { OzapApiModule } from '../ozap/ozap-api.module';
 import { PlatformContratosModule } from '../platform-contratos/platform-contratos.module';
 import { TenantsModule } from '../tenants/tenants.module';
 import { LeadConversaoService } from './lead-conversao.service';
+import { WebhooksModule } from '../api-v1/webhooks/webhooks.module';
 
 @Module({
   imports: [
@@ -29,10 +32,12 @@ import { LeadConversaoService } from './lead-conversao.service';
     LeadFilaModule,
     TenantsModule,
     PlatformContratosModule,
+    WebhooksModule,
   ],
-  controllers: [LeadsController],
+  controllers: [LeadsController, LeadsFriosController],
   providers: [
     LeadsService,
+    LeadsFriosService,
     LeadAtrasoLiberacaoService,
     LeadDistribuicaoAutoService,
     LeadConversaoService,

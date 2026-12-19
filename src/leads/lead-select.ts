@@ -9,6 +9,7 @@ export const leadSelect = {
   email: true,
   origem: true,
   interesse: true,
+  categoria: true,
   cidade: true,
   bairro: true,
   stage: true,
@@ -25,6 +26,9 @@ export const leadSelect = {
   vagasMin: true,
   prospeccao: true,
   tags: true,
+  baseFria: true,
+  origemBaseFria: true,
+  baseFriaEm: true,
   corretorId: true,
   corretor: {
     select: {
@@ -97,7 +101,7 @@ export const leadSelect = {
   perdidoAt: true,
   motivoPerda: true,
   perdidoPorId: true,
-  perdidoPor: { select: { id: true, name: true } },
+  perdidoPor: { select: { id: true, name: true, role: true } },
   stageEnteredAt: true,
   lastMovementAt: true,
   lastStageChangeAt: true,
@@ -108,11 +112,18 @@ export const leadSelect = {
   alertaProximoAt: true,
   prazoAdiado: true,
   roletaRedistribuido: true,
+  historicoPendente: true,
   origemAtrasoLiberacao: true,
   atrasoLiberadoAt: true,
   triagemOrigemHerdada: true,
   createdAt: true,
   updatedAt: true,
+  reatribuicoes: {
+    where: { acao: 'entrada' },
+    orderBy: { createdAt: 'asc' },
+    take: 1,
+    select: { actor: { select: { role: true } } },
+  },
   metaLink: {
     select: {
       leadgenId: true,

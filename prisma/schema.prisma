@@ -36,6 +36,8 @@ enum Role {
   treinee
   /// Acesso exclusivo ao módulo Financeiro da imobiliária.
   financeiro
+  /// Acesso exclusivo ao módulo de RH da imobiliária.
+  rh
   /// Extra do plano Solo: acesso só pelos módulos/ações liberados pelo admin.
   assistente
 }
@@ -82,6 +84,12 @@ enum MetaTipo {
   vendas
   documentacoes
   vgv
+  /// Leads criados no período (carteira de captação, sem clientes).
+  leads
+  /// Históricos do tipo ligação registrados no período.
+  ligacoes
+  /// Visitas e reuniões marcadas na agenda, nos lembretes ou no histórico.
+  agendamentos
 }
 
 /// Recorrência do período ativo da meta.
@@ -184,14 +192,40 @@ model Tenant {
   isTest Boolean @default(false)
   /// Add-on Gestão de Tarefas e Lembretes (contratado à parte do plano).
   tarefasEnabled Boolean @default(false)
+  /// Próximo vencimento da mensalidade da plataforma (super admin).
+  mensalidadeVencimento DateTime?
+  /// E-mail do responsável que recebe o aviso 3 dias antes.
+  mensalidadeResponsavelEmail String @default("")
+  /// Vencimento para o qual o aviso de 3 dias já foi enviado.
+  mensalidadeAvisoPara DateTime?
+  /// Admin do tenant recebe e-mails operacionais (contas e leads atrasados).
+  emailOperacional Boolean @default(true)
+  /// Corretores, gerentes e demais subordinados veem datas de previsão.
+  exibirPrevisaoSubordinados Boolean @default(true)
+  /// Checklist de qualidade do atendimento.
+  checklistAtivo Boolean @default(false)
+  /// Quantidade de leads atrasados que dispara um e-mail. 0 = desligado.
+  leadsAtrasadosLimite Int @default(0)
+  /// Último dia em que o resumo de leads atrasados foi enviado.
+  leadsAtrasadosAvisoEm DateTime?
 
   users             User[]
+  rhCandidatos      RhCandidato[]
+  rhTreinamentos    RhTreinamento[]
+  rhModelos         RhModeloContrato[]
+  rhDocumentos      RhDocumento[]
   equipes           Equipe[]
   leads             Lead[]
+  inscricoesCampanha LeadInscricaoCampanha[]
   integracaoChamadas IntegracaoChamada[]
+  discadorConexao   TenantDiscadorConexao?
+  apiAutorizacoes ApiAutorizacao[]
+  apiWebhookDestinos ApiWebhookDestino[]
+  apiWebhookEventos ApiWebhookEvento[]
   interessesEmpreendimento LeadEmpreendimentoInteresse[]
   construtoras      Construtora[]
   empreendimentos   Empreendimento[]
+  categoriasSite    CategoriaSite[]
   localidades       Localidade[]
   catalogItems      CatalogItem[]
   funis             Funil[]
@@ -204,7 +238,9 @@ model Tenant {
   agendamentos      Agendamento[]
   notificacoes      Notificacao[]
   metas             Meta[]
+  metaRecorrencias  MetaRecorrencia[]
   metaConnections   TenantMetaConnection[]
+  metaRhForms       TenantMetaRhForm[]
   metaOAuthPending  TenantMetaOAuthPending[]
   ozapConnections   TenantOzapConnection[]
   whatsappConnections WhatsappConnection[]
@@ -216,6 +252,7 @@ model Tenant {
   financeiroMovimentos    FinanceiroMovimento[]
   financeiroTitulos       FinanceiroTitulo[]
   financeiroComissoes     FinanceiroComissao[]
+  financeiroNotasFiscais  FinanceiroNotaFiscal[]
   financeiroDespesaTipos       FinanceiroDespesaTipo[]
   financeiroDespesas           FinanceiroDespesa[]
   financeiroRecebimentoTipos   FinanceiroRecebimentoTipo[]
@@ -254,6 +291,7 @@ model Tenant {
   funcionarios                   Funcionario[]
   contracheques                  Contracheque[]
   leadReatribuicoes              LeadReatribuicao[]
+  checklistModelos               ChecklistModelo[]
   cadastroVendas                 CadastroVenda[]
   presencaTipos                  PresencaTipo[]
   presencaLancamentos            PresencaLancamento[]
@@ -301,6 +339,23 @@ model TenantMetaConnection {
 
   @@index([tenantId])
   @@map("tenant_meta_connections")
+}
+
+/// Formulário Lead Ads cujo preenchimento entra no Recrutamento do RH.
+model TenantMetaRhForm {
+  id       String @id @default(uuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pageId   String
+  formId   String
+  formName String @default("")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, formId])
+  @@index([tenantId, pageId])
+  @@map("tenant_meta_rh_forms")
 }
 
 /// Token de usuário Meta entre o callback OAuth e a escolha da Página.
@@ -394,6 +449,11 @@ model User {
   cargo     String?
   /// CRECI do corretor/usuário, quando informado no cadastro.
   creci     String?
+  /// Percentual padrão usado ao lançar a comissão deste usuário. Opcional.
+  comissaoPercentual Decimal? @db.Decimal(7, 4)
+  /// Código visível na imobiliária, usado na planilha de vendas. Ex.: USR01.
+  /// Gerado na criação. O usuário não edita nem apaga.
+  codigo    String
   /// Dados extras para contrato (todos opcionais).
   cpf      String?
   rg       String?
@@ -409,6 +469,12 @@ model User {
   corModulo    String?
   role      Role       @default(corretor)
   status    UserStatus @default(ativo)
+  /// Preenchido no desligamento pelo módulo de RH. O usuário não é apagado.
+  desligadoEm         DateTime?
+  desligamentoMotivo  String?
+  desligadoPorId      String?
+  desligadoPor        User?      @relation("UserDesligamento", fields: [desligadoPorId], references: [id], onDelete: SetNull)
+  desligamentosFeitos User[]     @relation("UserDesligamento")
   avatar    String?
   /// Permissões do perfil financeiro (ignoradas nos demais perfis).
   financeiroCanView   Boolean @default(true)
@@ -458,6 +524,7 @@ model User {
   leadsPerdidosPor Lead[] @relation("LeadPerdidoPor")
 
   atribuicoesFeitas LeadReatribuicao[] @relation("LeadAtribuicaoActor")
+  checklistMarcacoes ChecklistMarcacao[] @relation("ChecklistMarcacaoAutor")
 
   // Relatos de triagem criados por este corretor.
   triagemEvents TriagemEvent[] @relation("TriagemAutor")
@@ -489,6 +556,7 @@ model User {
 
   // Propostas em que este usuário é o corretor responsável.
   propostasComoCorretor Proposta[] @relation("PropostaCorretor")
+  empreendimentosComoCorretor Empreendimento[] @relation("EmpreendimentoCorretor")
 
   propostaVinculos         PropostaVinculo[] @relation("PropostaVinculoCorretor")
   propostaVinculosRemovidos PropostaVinculo[] @relation("PropostaVinculoRemovidoPor")
@@ -502,6 +570,16 @@ model User {
 
   // Compromissos da agenda criados por este usuário.
   agendamentos Agendamento[] @relation("AgendamentoAutor")
+  agendamentosRh Agendamento[] @relation("AgendamentoRhUser")
+  rhCandidatosResponsavel RhCandidato[] @relation("RhCandidatoResponsavel")
+  rhCandidatosEncerrados  RhCandidato[] @relation("RhCandidatoEncerradoPor")
+  rhCandidatoVinculado    RhCandidato?  @relation("RhCandidatoUsuario")
+  rhHistoricos            RhCandidatoHistorico[]
+  rhTreinamentos          RhTreinamento[] @relation("RhTreinamentoAutor")
+  rhTreinamentosRecebidos RhTreinamento[] @relation("RhTreinamentoUsuario")
+  rhModelosEnviados       RhModeloContrato[]
+  rhDocumentosEnviados    RhDocumento[] @relation("RhDocumentoAutor")
+  rhDocumentos            RhDocumento[] @relation("RhDocumentoUsuario")
 
   // Solicitações de agenda que este gerente/admin aprovou ou recusou.
   agendamentosAprovados Agendamento[] @relation("AgendamentoAprovador")
@@ -530,6 +608,10 @@ model User {
 
   // Metas criadas pelo próprio corretor, gerente ou administração.
   metasCriadas Meta[] @relation("MetaCriador")
+
+  metaRecorrenciasComoCorretor MetaRecorrencia[] @relation("MetaRecorrenciaCorretor")
+  metaRecorrenciasComoGerente MetaRecorrencia[] @relation("MetaRecorrenciaGerente")
+  metaRecorrenciasCriadas MetaRecorrencia[] @relation("MetaRecorrenciaCriador")
 
   comissoesComoCorretor FinanceiroComissao[] @relation("ComissaoCorretor")
   comissoesComoGerente  FinanceiroComissao[] @relation("ComissaoGerente")
@@ -596,10 +678,16 @@ model User {
   melhoriaComentarios             MelhoriaComentario[] @relation("MelhoriaComentarioAutor")
   melhoriaHistoricos              MelhoriaHistorico[] @relation("MelhoriaHistoricoAutor")
 
+  prospectOportunidades           ProspectOpportunity[] @relation("ProspectResponsavel")
+  prospectInteracoes              ProspectInteraction[] @relation("ProspectInteractionAutor")
+  prospectAtividades              ProspectActivity[] @relation("ProspectActivityResponsavel")
+  prospectObjecoes                ProspectObjection[] @relation("ProspectObjectionAutor")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([tenantId, email])
+  @@unique([tenantId, codigo])
   @@index([role])
   @@index([status])
   @@index([equipeId])
@@ -657,6 +745,8 @@ model Equipe {
   /// Funis de operação configurados para esta equipe (no máximo um por tipo).
   funis EquipeFunil[]
 
+  filaMembros LeadFilaMembro[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -679,6 +769,8 @@ model Lead {
   email      String
   origem     String
   interesse  String // Comprar (New Palace trabalha só com vendas)
+  /// Marca do contato para o integrador: aluguel ou potencial. Não é etapa de funil.
+  categoria  LeadCategoria?
   cidade     String
   bairro     String
   stage      String      @default("novo")
@@ -717,6 +809,8 @@ model Lead {
   roletaPrazoAt DateTime?
   /// Já passou de um integrante da roleta por tempo esgotado.
   roletaRedistribuido Boolean @default(false)
+  /// O último avanço de etapa foi registrado automaticamente pelo sistema.
+  historicoPendente Boolean @default(false)
 
   /// Pool da equipe (admin distribuiu à equipe; gerente ainda não atribuiu corretor).
   equipeId String?
@@ -739,6 +833,13 @@ model Lead {
   motivoPerda  String?
   perdidoPor   User?     @relation("LeadPerdidoPor", fields: [perdidoPorId], references: [id], onDelete: SetNull)
   perdidoPorId String?
+
+  /// Está agora na base de leads frios (sem corretor).
+  baseFria Boolean @default(false)
+  /// Já passou pela base fria. Continua marcado depois que um corretor puxa.
+  origemBaseFria Boolean @default(false)
+  /// Início da estadia atual na base fria.
+  baseFriaEm DateTime?
 
   /// Momento em que o lead entrou na etapa atual (não usa createdAt como movimentação contínua).
   stageEnteredAt DateTime @default(now())
@@ -763,6 +864,8 @@ model Lead {
 
   triagemEvents TriagemEvent[]
   reatribuicoes LeadReatribuicao[]
+  checklistMarcacoes ChecklistMarcacao[]
+  inscricoesCampanha LeadInscricaoCampanha[]
   prazoAdiamentos LeadPrazoAdiamento[]
   documentacoes Documentacao[]
   processos     Processo[]
@@ -827,6 +930,7 @@ model IntegracaoChamada {
   fimEm            DateTime?
   resumo           String    @default("")
   transcricao      String    @default("")
+  audioUrl         String    @default("")
   resultado        String    @default("")
   imoveisOfertados String[]  @default([])
 
@@ -836,6 +940,24 @@ model IntegracaoChamada {
   @@unique([tenantId, externalId])
   @@index([tenantId, leadId])
   @@map("integracao_chamadas")
+}
+
+/// Credencial da 3C para puxar ligações e gravações do tenant.
+model TenantDiscadorConexao {
+  id             String    @id @default(uuid())
+  tenantId       String    @unique
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  dominio        String
+  token          String
+  campanhaId     String
+  pagina         Int       @default(1)
+  ativo          Boolean   @default(true)
+  sincronizadoEm DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("tenant_discador_conexoes")
 }
 
 /// Empreendimentos de interesse do contato. Remover da lista ativa não apaga o registro.
@@ -1132,6 +1254,8 @@ model TriagemEvent {
   textoAnterior String?
   stageAnterior String?
   stageNovo     String?
+  /// visita, ligacao, reuniao ou outro. Relatos antigos ficam sem tipo.
+  tipo          String?
   origem        TriagemOrigem
   createdAt     DateTime      @default(now())
   editedAt      DateTime?
@@ -1142,7 +1266,53 @@ model TriagemEvent {
   @@map("triagem_events")
 }
 
-/// Troca de corretor/equipe: o anterior perdeu o lead na reatribuição.
+model ChecklistModelo {
+  id       String  @id @default(uuid())
+  tenantId String
+  tenant   Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  nome     String
+  funilId  String?
+  funil    Funil?  @relation(fields: [funilId], references: [id], onDelete: SetNull)
+  ordem    Int     @default(0)
+  itens    ChecklistItem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, ordem])
+  @@map("checklist_modelos")
+}
+
+model ChecklistItem {
+  id          String   @id @default(uuid())
+  modeloId    String
+  modelo      ChecklistModelo @relation(fields: [modeloId], references: [id], onDelete: Cascade)
+  ordem       Int
+  texto       String
+  obrigatorio Boolean @default(false)
+  marcacoes   ChecklistMarcacao[]
+
+  @@index([modeloId, ordem])
+  @@map("checklist_itens")
+}
+
+model ChecklistMarcacao {
+  id          String   @id @default(uuid())
+  tenantId    String
+  leadId      String
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  itemId      String?
+  item        ChecklistItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  texto       String
+  obrigatorio Boolean
+  concluidaEm DateTime @default(now())
+  autorId     String
+  autor       User     @relation("ChecklistMarcacaoAutor", fields: [autorId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, leadId])
+  @@index([itemId])
+  @@map("checklist_marcacoes")
+}
+
 model LeadReatribuicao {
   id             String        @id @default(uuid())
   tenantId       String
@@ -1168,16 +1338,37 @@ model LeadReatribuicao {
   @@map("lead_reatribuicoes")
 }
 
+/// Nova inscrição de campanha ligada a um lead já existente ou recém-criado.
+/// O leadgenId impede reprocessar o mesmo evento.
+model LeadInscricaoCampanha {
+  id        String   @id @default(uuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  leadgenId String   @unique
+  campanha  String
+  origem    String   @default("Meta")
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, leadId])
+  @@index([leadId, createdAt])
+  @@map("lead_inscricoes_campanha")
+}
+
 /// Construtora parceira (cadastro admin; gerente só visualiza).
 model Construtora {
   id                  String  @id @default(uuid())
   tenantId            String
   tenant              Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   nome                String
+  /// Código visível na imobiliária, usado na planilha de imóveis. Ex.: CST01.
+  codigo              String
   /// Cor de destaque em hex (#RRGGBB) para badges na documentação.
   cor                 String?
   contato             String?
   endereco            String?
+  cep                 String?
   viabilizadorNome    String?
   viabilizadorContato String?
   /// CCA cadastrado em Configurações (label do catálogo).
@@ -1198,6 +1389,7 @@ model Construtora {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([tenantId, codigo])
   @@index([tenantId])
   @@index([nome])
   @@map("construtoras")
@@ -1232,6 +1424,9 @@ model Empreendimento {
   cor           String?
   construtoraId String?
   construtora   Construtora? @relation(fields: [construtoraId], references: [id], onDelete: SetNull)
+  /// Corretor responsável, vinculado pelo identificador USR da planilha.
+  corretorId    String?
+  corretor      User? @relation("EmpreendimentoCorretor", fields: [corretorId], references: [id], onDelete: SetNull)
 
   localidadeId String?
   localidade   Localidade? @relation(fields: [localidadeId], references: [id], onDelete: SetNull)
@@ -1239,6 +1434,9 @@ model Empreendimento {
   cidade      String?
   endereco    String?
   tipo        String?
+  categoriaSiteId String?
+  categoriaSite   CategoriaSite? @relation(fields: [categoriaSiteId], references: [id], onDelete: SetNull)
+  finalidade  ImovelFinalidade @default(lancamento)
   status      String?
   previsaoEntrega DateTime? @db.Date
   tags        String[] @default([])
@@ -1251,6 +1449,10 @@ model Empreendimento {
   vagas       Int?
   /// Preço de referência do produto (opcional) — usado no matching.
   valorReferencia Int?
+  /// IPTU mensal ou anual informado no cadastro, em reais.
+  iptu Int?
+  /// Taxa de condomínio, em reais.
+  valorCondominio Int?
   /// Renda mínima sugerida para o cliente (opcional).
   rendaAPartirDe Int?
   areaM2      Float?
@@ -1299,11 +1501,36 @@ model Empreendimento {
   @@unique([tenantId, oruloBuildingId])
   @@index([tenantId])
   @@index([construtoraId])
+  @@index([corretorId])
   @@index([localidadeId])
   @@index([ativo])
+  @@index([categoriaSiteId])
   @@index([nome])
   @@index([oruloBuildingId])
   @@map("empreendimentos")
+}
+
+/// Card de categoria na landing ligada ao tenant.
+model CategoriaSite {
+  id          String   @id @default(uuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  nome        String
+  slug        String
+  descricao   String   @default("")
+  /// Chave de ícone da landing: home, trending, gavel, building, key, map, bed, sun.
+  icone       String   @default("home")
+  capaUrl     String?
+  capaPublicId String?
+  sortOrder   Int      @default(0)
+  ativo       Boolean  @default(true)
+  empreendimentos Empreendimento[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([tenantId, slug])
+  @@index([tenantId, ativo, sortOrder])
+  @@map("categorias_site")
 }
 
 /// Ficha de documentação operacional. Não depende de um card no funil.
@@ -1352,6 +1579,8 @@ model Documentacao {
   vgv Int?
   propostaId String?
   proposta   Proposta? @relation(fields: [propostaId], references: [id], onDelete: SetNull)
+  /// Quando ativo, a venda pode ser lançada sem proposta vinculada.
+  vendaSemProposta Boolean @default(false)
   obs String?
 
   temEntrada    Boolean @default(false)
@@ -1359,6 +1588,9 @@ model Documentacao {
   temFgts       Boolean @default(false)
   valorFgts     Int?
   temDependente Boolean @default(false)
+
+  /// Datas em que cada etapa da jornada da venda foi marcada.
+  jornada Json?
 
   comissoes FinanceiroComissao[]
 
@@ -1616,9 +1848,21 @@ model Proposta {
   autor   User   @relation("PropostaAutor", fields: [autorId], references: [id], onDelete: Cascade)
 
   /// Valores em reais (inteiros).
-  /// valor = valor de venda; entrada = sinal.
+  /// valor = valor de venda; entrada = soma dos sinais.
   valor          Int
   entrada        Int?
+  /// Sinais individuais, quando há mais de um valor.
+  sinais         Int[] @default([])
+  /// Data opcional de cada sinal (YYYY-MM-DD), alinhada a `sinais`.
+  sinaisDatas    String[] @default([])
+  /// Nome opcional de cada sinal, alinhado a `sinais`.
+  sinaisNomes    String[] @default([])
+  /// Data opcional de cada intercalada, alinhada a `intercaladas`.
+  intercaladasDatas String[] @default([])
+  /// Data opcional de cada pré-chave, alinhada a `preChaves`.
+  preChavesDatas String[] @default([])
+  /// Data opcional de cada pós-chave, alinhada a `posChaves`.
+  posChavesDatas String[] @default([])
   apartado       Int?
   /// Parcelas pré-chaves (vários valores).
   preChaves      Int[] @default([])
@@ -1634,6 +1878,17 @@ model Proposta {
   financiamento  Int?
   /// Desconto do empreendimento (R$), à parte da composição.
   desconto       Int?
+
+  /// Despesas da aquisição. Tudo opcional; gratuidade zera o valor no PDF.
+  itbi              Int?
+  itbiGratis        Boolean @default(false)
+  registro          Int?
+  registroGratis    Boolean @default(false)
+  tac               Int?
+  incc              Int?
+  evolucaoParcelas  Int?
+  evolucaoInicial   Int?
+  evolucaoFinal     Int?
 
   status    PropostaStatus @default(rascunho)
   validade  DateTime?
@@ -1893,6 +2148,12 @@ model Agendamento {
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   leadId   String?
   lead     Lead?  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// Compromisso de RH (entrevista, treinamento, etc.). A agenda continua sendo esta.
+  rhCandidatoId String?
+  rhCandidato   RhCandidato? @relation(fields: [rhCandidatoId], references: [id], onDelete: SetNull)
+  rhUserId      String?
+  rhUser        User?        @relation("AgendamentoRhUser", fields: [rhUserId], references: [id], onDelete: SetNull)
+  rhTipo        RhCompromissoTipo?
   autorId  String
   autor    User   @relation("AgendamentoAutor", fields: [autorId], references: [id], onDelete: Cascade)
 
@@ -1958,6 +2219,7 @@ model Agendamento {
   updatedAt DateTime @updatedAt
 
   googleCalendarEvents UserGoogleCalendarEvent[]
+  whatsappNotifications WhatsappNotification[]
   historico            AgendamentoHistorico[]
   tarefas              Tarefa[]
   tarefaEspelho        Tarefa?  @relation("TarefaAgendaEspelho")
@@ -1978,6 +2240,8 @@ model Agendamento {
   @@index([empreendimentoId])
   @@index([imovelId])
   @@index([muralChaveId])
+  @@index([rhCandidatoId])
+  @@index([rhUserId])
   @@map("agendamentos")
 }
 
@@ -2047,6 +2311,8 @@ enum NotificacaoTipo {
   agenda_lembrete_1d
   agenda_lembrete_2h
   agenda_lembrete_1h
+  agenda_lembrete_15m
+  agenda_lembrete_agora
   lead_prazo_proximo
   lead_prazo_ultrapassado
   lead_sem_atendimento
@@ -2124,6 +2390,27 @@ enum FunilEtapaPapel {
   concluido
   aprovado
   reprovado
+  /// Papéis estáveis da etapa. O nome visível pode ser outro.
+  prospeccao_ativa
+  frio
+  qualificado
+  agendado
+  agendado_compra
+  agendado_venda
+  /// Ao entrar, abre o cadastro de proposta do lead.
+  proposta
+}
+
+enum LeadCategoria {
+  aluguel
+  potencial
+}
+
+enum ImovelFinalidade {
+  venda
+  aluguel
+  lancamento
+  sala_comercial
 }
 
 /// Tipo de operação do funil. Um funil ativo por (tenant, tipo).
@@ -2147,6 +2434,8 @@ model Funil {
   /// Sem movimentação relevante após este período gera alerta no card.
   inatividadeValor   Int          @default(48)
   inatividadeUnidade PrazoUnidade @default(horas)
+  /// Desligado: não notifica nem marca o lead como atrasado.
+  notificarAtraso    Boolean      @default(true)
   /// Depois de X em atraso, desvincula o corretor (caça-lead ou retrabalho).
   atrasoLiberacaoAtiva    Boolean                 @default(false)
   atrasoLiberacaoDestino  AtrasoLiberacaoDestino  @default(retrabalho)
@@ -2158,6 +2447,7 @@ model Funil {
 
   etapas FunilEtapa[]
   leads Lead[]
+  checklistModelos ChecklistModelo[]
   captacoes Captacao[]
   vendasUsado VendaUsado[]
   posVendas VendaUsadoPosVenda[]
@@ -2193,6 +2483,12 @@ model LeadFilaConfig {
   ativa    Boolean  @default(false)
   /// Minutos parado na primeira etapa, sem atividade, até ir ao próximo. 0 desliga.
   redistribuirMinutos Int @default(0)
+  /// Liga a fila de equipes no lugar da fila de corretores.
+  filaEquipes Boolean @default(false)
+  /// Liga a elegibilidade por campanha da Meta ou origem OLX.
+  filtroCampanhas Boolean @default(false)
+  /// Lead de outro canal entra na fila (sem campanha) em vez de ficar no pool do admin.
+  outrosCanaisNaFila Boolean @default(false)
   membros  LeadFilaMembro[]
   eventos  LeadFilaEvento[]
 
@@ -2207,19 +2503,39 @@ model LeadFilaMembro {
   tenantId            String
   configId            String
   config              LeadFilaConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
-  userId              String
-  user                User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Preenchido na fila de corretores.
+  userId              String?
+  user                User?          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Preenchido na fila de equipes. O lead cai no pool da equipe.
+  equipeId            String?
+  equipe              Equipe?        @relation(fields: [equipeId], references: [id], onDelete: Cascade)
   ordem               Int
   ativo               Boolean        @default(true)
   ultimaAtribuicaoAt  DateTime?
+  campanhas           LeadFilaCampanha[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([configId, userId])
+  @@unique([configId, equipeId])
   @@index([configId, ordem])
   @@index([tenantId])
   @@map("lead_fila_membros")
+}
+
+model LeadFilaCampanha {
+  id       String        @id @default(uuid())
+  membroId String
+  membro   LeadFilaMembro @relation(fields: [membroId], references: [id], onDelete: Cascade)
+  /// meta | olx
+  canal    String
+  chave    String
+  nome     String
+
+  @@unique([membroId, chave])
+  @@index([membroId])
+  @@map("lead_fila_campanhas")
 }
 
 model LeadFilaEvento {
@@ -2557,6 +2873,7 @@ model Imovel {
   proprietarioId  String
   proprietario    Proprietario       @relation(fields: [proprietarioId], references: [id], onDelete: Restrict)
   tipo            CaptacaoImovelTipo
+  finalidade      ImovelFinalidade   @default(venda)
   cep             String             @default("")
   logradouro      String             @default("")
   numero          String             @default("")
@@ -2582,6 +2899,12 @@ model Imovel {
   aptsPorAndar    Int?
   andares         Int?
   torres          Int?
+  /// Valor de venda do imóvel, em reais.
+  valor           Int?
+  /// IPTU informado no cadastro, em reais.
+  iptu            Int?
+  /// Taxa de condomínio, em reais.
+  valorCondominio Int?
   fotoUrl         String?
   fotoPublicId    String?
   fotos           ImovelFoto[]
@@ -2985,8 +3308,8 @@ model VendaUsadoProposta {
   id                 String                   @id @default(uuid())
   tenantId           String
   tenant             Tenant                   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  vendaUsadoId       String
-  vendaUsado         VendaUsado               @relation(fields: [vendaUsadoId], references: [id], onDelete: Cascade)
+  vendaUsadoId       String?
+  vendaUsado         VendaUsado?              @relation(fields: [vendaUsadoId], references: [id], onDelete: Cascade)
   interessadoId      String
   interessado        InteressadoUsado         @relation(fields: [interessadoId], references: [id], onDelete: Restrict)
   responsavelId      String
@@ -2995,6 +3318,8 @@ model VendaUsadoProposta {
   entrada            Decimal?                 @db.Decimal(14, 2)
   valorFinanciamento Decimal?                 @db.Decimal(14, 2)
   observacoes        String                   @default("")
+  /// Ficha da proposta de imóvel pronto (proponente, cônjuge e pagamento).
+  ficha              Json?
   status             VendaUsadoPropostaStatus @default(rascunho)
 
   negociacao VendaUsadoNegociacao?
@@ -3462,20 +3787,56 @@ model Meta {
   tipo    MetaTipo
   periodo MetaPeriodo
   titulo  String      @default("")
-  valor   Int
+  valor   Decimal @db.Decimal(14, 2)
 
   inicio DateTime
   fim    DateTime
+
+  recorrenciaId String?
+  recorrencia   MetaRecorrencia? @relation(fields: [recorrenciaId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([tenantId])
+  @@index([recorrenciaId, inicio])
   @@index([escopo])
   @@index([corretorId, inicio, fim])
   @@index([gerenteId, inicio, fim])
   @@index([criadorId])
   @@map("metas")
+}
+
+/// Definição reutilizada para gerar a meta de cada período.
+model MetaRecorrencia {
+  id       String @id @default(uuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  escopo MetaEscopo
+
+  corretorId String?
+  corretor   User?   @relation("MetaRecorrenciaCorretor", fields: [corretorId], references: [id], onDelete: Cascade)
+
+  gerenteId String?
+  gerente   User?   @relation("MetaRecorrenciaGerente", fields: [gerenteId], references: [id], onDelete: Cascade)
+
+  criadorId String
+  criador   User   @relation("MetaRecorrenciaCriador", fields: [criadorId], references: [id], onDelete: Cascade)
+
+  origem  MetaOrigem
+  tipo    MetaTipo
+  periodo MetaPeriodo
+  valor   Decimal @db.Decimal(14, 2)
+  ativa   Boolean @default(true)
+
+  metas Meta[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId, ativa])
+  @@map("meta_recorrencias")
 }
 
 /// Tipo de parceiro no módulo financeiro.
@@ -3617,6 +3978,8 @@ model FinanceiroTitulo {
   natureza        FinanceiroDespesaNatureza?
   /// E-mail de cobrança atrasada já enviado para este título.
   avisoAtrasoEnviadoEm DateTime?
+  /// E-mail de vencimento próximo (até 3 dias) já enviado.
+  avisoProximoEnviadoEm DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3778,6 +4141,8 @@ model FinanceiroComissao {
   vgv                   Decimal                  @db.Decimal(18, 2)
   percentualImobiliaria Decimal                  @db.Decimal(7, 4)
   comissaoBruta         Decimal                  @db.Decimal(18, 2)
+  percentualIss         Decimal                  @default(0) @db.Decimal(7, 4)
+  valorIss              Decimal                  @default(0) @db.Decimal(18, 2)
   percentualTributos    Decimal                  @db.Decimal(7, 4)
   valorTributos         Decimal                  @db.Decimal(18, 2)
   comissaoLiquida       Decimal                  @db.Decimal(18, 2)
@@ -3801,6 +4166,8 @@ model FinanceiroComissao {
   valorPremiacaoRestante          Decimal @default(0) @db.Decimal(18, 2)
   status          FinanceiroComissaoStatus @default(pendente)
   observacao      String                   @default("")
+  notaFiscalId    String?
+  notaFiscal      FinanceiroNotaFiscal?   @relation(fields: [notaFiscalId], references: [id], onDelete: SetNull)
   titulos         FinanceiroTitulo[]
 
   createdAt DateTime @default(now())
@@ -3813,7 +4180,34 @@ model FinanceiroComissao {
   @@index([corretorId])
   @@index([gerenteId])
   @@index([equipeId])
+  @@index([notaFiscalId])
   @@map("financeiro_comissoes")
+}
+
+/// Nota fiscal da venda, vinculável a um ou mais lançamentos de comissão.
+model FinanceiroNotaFiscal {
+  id              String   @id @default(uuid())
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  numero          String
+  cliente         String   @default("")
+  vgv             Decimal? @db.Decimal(18, 2)
+  corretor        String   @default("")
+  construtora     String   @default("")
+  empreendimento  String   @default("")
+  torreBloco      String   @default("")
+  dataEmissao     DateTime?
+  arquivoUrl      String   @default("")
+  arquivoNome     String   @default("")
+  arquivoPublicId String   @default("")
+  comissoes       FinanceiroComissao[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([tenantId, numero])
+  @@map("financeiro_notas_fiscais")
 }
 
 /// Tipo de acordo comercial plataforma ↔ imobiliária.
@@ -4373,6 +4767,7 @@ enum ArquivoVinculoTipo {
   processo
   financeiro_titulo
   financeiro_comissao
+  rh_candidato
 }
 
 enum ArquivoEventoTipo {
@@ -4776,8 +5171,10 @@ model WhatsappNotification {
   tenant           Tenant                     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   userId           String
   user             User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  leadId           String
-  lead             Lead                       @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  leadId           String?
+  lead             Lead?                      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  agendamentoId    String?
+  agendamento      Agendamento?               @relation(fields: [agendamentoId], references: [id], onDelete: Cascade)
   notificationType String
   status           WhatsappNotificationStatus @default(pending)
   errorMessage     String?
@@ -4785,8 +5182,565 @@ model WhatsappNotification {
   sentAt           DateTime?
   createdAt        DateTime                   @default(now())
 
-  @@unique([tenantId, userId, leadId, notificationType])
+  @@index([tenantId, userId, leadId])
+  @@index([tenantId, userId, agendamentoId, notificationType])
   @@index([status, attempts])
   @@index([tenantId, userId])
   @@map("whatsapp_notifications")
+}
+
+enum ApiAplicacaoStatus {
+  ativa
+  inativa
+}
+
+enum ApiAutorizacaoStatus {
+  ativa
+  revogada
+}
+
+/// Aplicação externa (Client ID). O segredo só existe como hash.
+model ApiAplicacao {
+  id              String              @id @default(uuid())
+  nome            String
+  descricao       String              @default("")
+  status          ApiAplicacaoStatus  @default(ativa)
+  clientId         String              @unique
+  segredoHash      String
+  /// Incrementa na rotação. Tokens antigos deixam de valer.
+  credencialVersao Int                 @default(1)
+  autorizacoes     ApiAutorizacao[]
+  auditorias      ApiAuditoria[]
+  webhooks        ApiWebhookDestino[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("api_aplicacoes")
+}
+
+/// Autorização de uma aplicação sobre um único Tenant, com escopos.
+model ApiAutorizacao {
+  id           String                @id @default(uuid())
+  aplicacaoId  String
+  aplicacao    ApiAplicacao          @relation(fields: [aplicacaoId], references: [id], onDelete: Cascade)
+  tenantId     String
+  tenant       Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  scopes       String[]              @default([])
+  status       ApiAutorizacaoStatus  @default(ativa)
+  revokedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([aplicacaoId, tenantId])
+  @@index([tenantId, status])
+  @@map("api_autorizacoes")
+}
+
+/// Registro de request da API v1. Sem segredo, token ou corpo.
+model ApiAuditoria {
+  id          String   @id @default(uuid())
+  aplicacaoId String?
+  aplicacao   ApiAplicacao? @relation(fields: [aplicacaoId], references: [id], onDelete: SetNull)
+  tenantId    String?
+  method      String
+  path        String
+  statusCode  Int
+  duracaoMs   Int
+  requestId   String
+
+  createdAt DateTime @default(now())
+
+  @@index([aplicacaoId, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("api_auditorias")
+}
+
+/// Contador de falhas do OAuth, compartilhado entre instâncias via PostgreSQL.
+model ApiOauthTentativa {
+  chave        String    @id
+  falhas       Int       @default(0)
+  bloqueadoAte DateTime?
+  updatedAt    DateTime  @updatedAt
+
+  @@map("api_oauth_tentativas")
+}
+
+enum ApiWebhookEntregaEstado {
+  pendente
+  entregue
+  falhou
+  cancelada
+}
+
+model ApiWebhookDestino {
+  id             String    @id @default(uuid())
+  tenantId       String
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  aplicacaoId    String
+  aplicacao      ApiAplicacao @relation(fields: [aplicacaoId], references: [id], onDelete: Cascade)
+  url            String
+  segredoCifrado String
+  eventos        String[]
+  ativo          Boolean   @default(true)
+  desativadoEm   DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  entregas       ApiWebhookEntrega[]
+
+  @@index([tenantId, aplicacaoId])
+  @@map("api_webhook_destinos")
+}
+
+model ApiWebhookEvento {
+  id           String   @id @default(uuid())
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  nome         String
+  resourceId   String
+  resourceType String
+  occurredAt   DateTime
+  payload      Json
+  processadoEm DateTime?
+  createdAt    DateTime @default(now())
+  entregas     ApiWebhookEntrega[]
+
+  @@index([processadoEm, createdAt])
+  @@index([tenantId, occurredAt])
+  @@map("api_webhook_eventos")
+}
+
+model ApiWebhookEntrega {
+  id                  String                  @id @default(uuid())
+  eventoId            String
+  evento              ApiWebhookEvento        @relation(fields: [eventoId], references: [id], onDelete: Cascade)
+  destinoId           String
+  destino             ApiWebhookDestino       @relation(fields: [destinoId], references: [id], onDelete: Cascade)
+  tenantId            String
+  estado              ApiWebhookEntregaEstado @default(pendente)
+  tentativas          Int                     @default(0)
+  proximaTentativaEm  DateTime                @default(now())
+  reservadoAte        DateTime?
+  ultimoHttp          Int?
+  ultimoErro          String                  @default("")
+  ultimaTentativaEm   DateTime?
+  concluidaEm         DateTime?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+  historico           ApiWebhookTentativa[]
+
+  @@unique([eventoId, destinoId])
+  @@index([estado, proximaTentativaEm])
+  @@index([reservadoAte])
+  @@index([tenantId, destinoId])
+  @@map("api_webhook_entregas")
+}
+
+model ApiWebhookTentativa {
+  id         String            @id @default(uuid())
+  entregaId  String
+  entrega    ApiWebhookEntrega @relation(fields: [entregaId], references: [id], onDelete: Cascade)
+  numero     Int
+  httpStatus Int?
+  duracaoMs  Int?
+  sucesso    Boolean
+  erro       String            @default("")
+  createdAt  DateTime          @default(now())
+
+  @@index([entregaId, numero])
+  @@map("api_webhook_tentativas")
+}
+
+enum RhEtapa {
+  novo
+  em_contato
+  entrevista
+  aprovado
+  integracao
+  ativo
+  desistente
+  reprovado
+}
+
+enum RhModeloTipo {
+  com_creci
+  sem_creci
+}
+
+enum RhCompromissoTipo {
+  entrevista
+  retorno
+  reuniao
+  documentos
+  assinatura
+  treinamento
+  avaliacao
+}
+
+model RhCandidato {
+  id          String   @id @default(uuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  nome        String
+  telefone    String   @default("")
+  email       String   @default("")
+  creci       String?
+  experiencia String   @default("")
+  observacoes String   @default("")
+  /// Origem da entrada: vazio no cadastro manual, Meta quando veio de campanha.
+  origem       String  @default("")
+  campanhaNome String  @default("")
+  formId       String?
+  formNome     String  @default("")
+  entradaEm   DateTime @default(now())
+  etapa       RhEtapa  @default(novo)
+  responsavelId String?
+  responsavel   User?  @relation("RhCandidatoResponsavel", fields: [responsavelId], references: [id], onDelete: SetNull)
+  encerradoEm DateTime?
+  motivoEncerramento String @default("")
+  encerradoPorId String?
+  encerradoPor   User? @relation("RhCandidatoEncerradoPor", fields: [encerradoPorId], references: [id], onDelete: SetNull)
+  userId      String?  @unique
+  user        User?    @relation("RhCandidatoUsuario", fields: [userId], references: [id], onDelete: SetNull)
+  contratadoEm DateTime?
+  historico   RhCandidatoHistorico[]
+  treinamentos RhTreinamento[]
+  documentos  RhDocumento[]
+  agendamentos Agendamento[]
+  metaLinks   RhCandidatoMetaLink[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId, etapa])
+  @@index([tenantId, entradaEm])
+  @@index([formId])
+  @@map("rh_candidatos")
+}
+
+/// Inscrição de campanha Meta ligada a um candidato de RH.
+model RhCandidatoMetaLink {
+  id           String      @id @default(uuid())
+  candidatoId  String
+  candidato    RhCandidato @relation(fields: [candidatoId], references: [id], onDelete: Cascade)
+  leadgenId    String      @unique
+  pageId       String
+  formId       String?
+  formName     String?
+  campaignId   String?
+  campaignName String?
+  createdAt    DateTime    @default(now())
+
+  @@index([candidatoId])
+  @@map("rh_candidato_meta_links")
+}
+
+model RhCandidatoHistorico {
+  id          String  @id @default(uuid())
+  tenantId    String
+  candidatoId String
+  candidato   RhCandidato @relation(fields: [candidatoId], references: [id], onDelete: Cascade)
+  deEtapa     RhEtapa?
+  paraEtapa   RhEtapa
+  motivo      String  @default("")
+  autorId     String?
+  autor       User?   @relation(fields: [autorId], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+
+  @@index([candidatoId, createdAt])
+  @@map("rh_candidato_historicos")
+}
+
+model RhTreinamento {
+  id          String   @id @default(uuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  titulo      String
+  data        DateTime
+  observacoes String   @default("")
+  candidatoId String?
+  candidato   RhCandidato? @relation(fields: [candidatoId], references: [id], onDelete: Cascade)
+  userId      String?
+  user        User?    @relation("RhTreinamentoUsuario", fields: [userId], references: [id], onDelete: Cascade)
+  autorId     String?
+  autor       User?    @relation("RhTreinamentoAutor", fields: [autorId], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId, data])
+  @@index([userId])
+  @@index([candidatoId])
+  @@map("rh_treinamentos")
+}
+
+model RhModeloContrato {
+  id           String       @id @default(uuid())
+  tenantId     String
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tipo         RhModeloTipo
+  nome         String
+  mime         String
+  nomeArquivo  String
+  conteudo     Bytes
+  autorId      String?
+  autor        User?        @relation(fields: [autorId], references: [id], onDelete: SetNull)
+  createdAt    DateTime     @default(now())
+
+  @@index([tenantId, tipo])
+  @@map("rh_modelos_contrato")
+}
+
+model RhDocumento {
+  id           String   @id @default(uuid())
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  nome         String
+  mime         String
+  nomeArquivo  String
+  conteudo     Bytes
+  candidatoId  String?
+  candidato    RhCandidato? @relation(fields: [candidatoId], references: [id], onDelete: Cascade)
+  userId       String?
+  user         User?    @relation("RhDocumentoUsuario", fields: [userId], references: [id], onDelete: Cascade)
+  autorId      String?
+  autor        User?    @relation("RhDocumentoAutor", fields: [autorId], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@index([tenantId, userId])
+  @@index([tenantId, candidatoId])
+  @@map("rh_documentos")
+}
+
+enum ProspectPotencial {
+  baixo
+  medio
+  alto
+}
+
+enum ProspectStageKind {
+  aberto
+  convertido
+  perdido
+}
+
+enum ProspectActivityStatus {
+  pendente
+  concluida
+  cancelada
+}
+
+/// Etapa do funil comercial interno da Zone Connection.
+model ProspectStage {
+  id        String            @id @default(uuid())
+  nome      String
+  slug      String            @unique
+  ordem     Int
+  cor       String            @default("#079ED4")
+  kind      ProspectStageKind @default(aberto)
+  ativo     Boolean           @default(true)
+  oportunidades ProspectOpportunity[]
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@index([ordem])
+  @@map("prospect_stages")
+}
+
+model ProspectSource {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  ativo     Boolean  @default(true)
+  empresas  ProspectCompany[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("prospect_sources")
+}
+
+model ProspectLossReason {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  ativo     Boolean  @default(true)
+  oportunidades ProspectOpportunity[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("prospect_loss_reasons")
+}
+
+model ProspectActivityType {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  ativo     Boolean  @default(true)
+  atividades ProspectActivity[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("prospect_activity_types")
+}
+
+model ProspectObjectionType {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  ativo     Boolean  @default(true)
+  objecoes  ProspectObjection[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("prospect_objection_types")
+}
+
+/// Imobiliária prospectada pela Zone Connection. Não é lead de tenant.
+model ProspectCompany {
+  id             String             @id @default(uuid())
+  nome           String
+  nomeNorm       String
+  cnpj           String?
+  cnpjDigits     String?            @unique
+  cidade         String             @default("")
+  estado         String             @default("")
+  site           String             @default("")
+  instagram      String             @default("")
+  qtdCorretores  Int?
+  sistemaAtual   String             @default("")
+  sourceId       String?
+  source         ProspectSource?    @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  potencial      ProspectPotencial  @default(medio)
+  interesse      ProspectPotencial  @default(medio)
+  observacoes    String             @default("")
+  contatos       ProspectContact[]
+  oportunidade   ProspectOpportunity?
+  atividades     ProspectActivity[]
+  interacoes     ProspectInteraction[]
+  objecoes       ProspectObjection[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@unique([nomeNorm, cidade])
+  @@index([potencial])
+  @@index([sourceId])
+  @@index([cidade])
+  @@map("prospect_companies")
+}
+
+model ProspectContact {
+  id          String          @id @default(uuid())
+  companyId   String
+  company     ProspectCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  nome        String
+  cargo       String          @default("")
+  telefone    String          @default("")
+  whatsapp    String          @default("")
+  email       String          @default("")
+  observacoes String          @default("")
+  principal   Boolean         @default(false)
+  decisor     Boolean         @default(false)
+  atividades  ProspectActivity[]
+  interacoes  ProspectInteraction[]
+  objecoes    ProspectObjection[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([companyId])
+  @@map("prospect_contacts")
+}
+
+model ProspectOpportunity {
+  id                 String              @id @default(uuid())
+  companyId          String              @unique
+  company            ProspectCompany     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  stageId            String
+  stage              ProspectStage       @relation(fields: [stageId], references: [id], onDelete: Restrict)
+  responsavelId      String?
+  responsavel        User?               @relation("ProspectResponsavel", fields: [responsavelId], references: [id], onDelete: SetNull)
+  lossReasonId       String?
+  lossReason         ProspectLossReason? @relation(fields: [lossReasonId], references: [id], onDelete: SetNull)
+  lossNote           String              @default("")
+  convertidaEm       DateTime?
+  /// Cliente da plataforma vinculado na conversão, quando já existir.
+  tenantId           String?
+  semProximaAcao     String              @default("")
+  ultimoContatoEm    DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([stageId])
+  @@index([responsavelId])
+  @@index([convertidaEm])
+  @@map("prospect_opportunities")
+}
+
+model ProspectInteraction {
+  id            String           @id @default(uuid())
+  companyId     String
+  company       ProspectCompany  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId     String?
+  contact       ProspectContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  autorId       String?
+  autor         User?            @relation("ProspectInteractionAutor", fields: [autorId], references: [id], onDelete: SetNull)
+  tipo          String
+  descricao     String
+  ocorreuEm     DateTime         @default(now())
+  createdAt     DateTime         @default(now())
+
+  @@index([companyId, ocorreuEm])
+  @@index([tipo, ocorreuEm])
+  @@map("prospect_interactions")
+}
+
+model ProspectActivity {
+  id            String                  @id @default(uuid())
+  companyId     String
+  company       ProspectCompany         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId     String?
+  contact       ProspectContact?        @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  typeId        String
+  type          ProspectActivityType    @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  responsavelId String?
+  responsavel   User?                   @relation("ProspectActivityResponsavel", fields: [responsavelId], references: [id], onDelete: SetNull)
+  titulo        String
+  descricao     String                  @default("")
+  data          DateTime                @db.Date
+  horario       String                  @default("")
+  status        ProspectActivityStatus  @default(pendente)
+  concluidaEm   DateTime?
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+
+  @@index([status, data])
+  @@index([companyId])
+  @@index([responsavelId])
+  @@map("prospect_activities")
+}
+
+model ProspectObjection {
+  id          String                 @id @default(uuid())
+  companyId   String
+  company     ProspectCompany        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId   String?
+  contact     ProspectContact?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  typeId      String?
+  type        ProspectObjectionType? @relation(fields: [typeId], references: [id], onDelete: SetNull)
+  autorId     String?
+  autor       User?                  @relation("ProspectObjectionAutor", fields: [autorId], references: [id], onDelete: SetNull)
+  descricao   String
+  observacoes String                 @default("")
+  createdAt   DateTime               @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([typeId])
+  @@map("prospect_objections")
+}
+
+model ProspectGoal {
+  id                 String   @id @default(uuid())
+  periodo            String   @unique
+  prospectadas       Int      @default(0)
+  primeirosContatos  Int      @default(0)
+  demonstracoes      Int      @default(0)
+  propostas          Int      @default(0)
+  convertidos        Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@map("prospect_goals")
 }

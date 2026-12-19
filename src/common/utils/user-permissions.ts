@@ -48,18 +48,6 @@ export const PERMISSION_MODULES = [
     group: 'operacao',
   },
   {
-    key: 'locacao',
-    label: 'Locação',
-    routes: ['/locacao'],
-    group: 'operacao',
-  },
-  {
-    key: 'parcerias',
-    label: 'Corretores parceiros',
-    routes: ['/parcerias'],
-    group: 'operacao',
-  },
-  {
     key: 'documentacao',
     label: 'Documentação',
     routes: ['/documentacao', '/processos'],
@@ -107,6 +95,12 @@ export const PERMISSION_MODULES = [
     group: 'gestao',
   },
   {
+    key: 'conexoes',
+    label: 'Conexões Facebook e OLX',
+    routes: ['/conexoes'],
+    group: 'gestao',
+  },
+  {
     key: 'financeiro',
     label: 'Financeiro',
     routes: ['/financeiro'],
@@ -121,6 +115,11 @@ export const PERMISSION_MODULES = [
 ] as const;
 
 export const PERMISSION_ACTIONS = [
+  {
+    key: 'conexoes.somente',
+    label: 'Somente visualizar Facebook e OLX',
+    module: 'conexoes',
+  },
   { key: 'leads.view', label: 'Visualizar leads', module: 'leads' },
   { key: 'leads.create', label: 'Criar leads', module: 'leads' },
   { key: 'leads.edit', label: 'Editar leads', module: 'leads' },
@@ -133,6 +132,7 @@ export const PERMISSION_ACTIONS = [
   },
   { key: 'leads.changeOwner', label: 'Alterar responsável pelo lead', module: 'leads' },
   { key: 'leads.export', label: 'Exportar leads', module: 'leads' },
+  { key: 'vendas.importar', label: 'Importar planilha de vendas', module: 'vendas' },
   { key: 'financeiro.access', label: 'Acessar Financeiro', module: 'financeiro' },
   {
     key: 'financeiro.pagar.view',
@@ -256,7 +256,7 @@ const ROLE_DEFAULT_ROUTES: Record<Role, readonly string[]> = {
     '/propostas',
     '/contratos',
     '/financeiro',
-    '/parcerias',
+    '/rh',
     '/configuracoes',
     '/perfil',
   ],
@@ -284,7 +284,6 @@ const ROLE_DEFAULT_ROUTES: Record<Role, readonly string[]> = {
     '/construtoras',
     '/propostas',
     '/contratos',
-    '/parcerias',
     '/financeiro/comissao',
     '/configuracoes',
     '/perfil',
@@ -307,7 +306,6 @@ const ROLE_DEFAULT_ROUTES: Record<Role, readonly string[]> = {
     '/processos',
     '/contratos',
     '/vendas',
-    '/parcerias',
     '/construtoras',
     '/propostas',
     '/financeiro/comissao',
@@ -343,6 +341,7 @@ const ROLE_DEFAULT_ROUTES: Record<Role, readonly string[]> = {
     '/mural-chaves',
     '/perfil',
   ],
+  rh: ['/rh', '/perfil'],
   treinee: [
     '/dashboard',
     '/leads',
@@ -362,7 +361,6 @@ const ROLE_DEFAULT_ROUTES: Record<Role, readonly string[]> = {
     '/processos',
     '/contratos',
     '/vendas',
-    '/parcerias',
     '/propostas',
     '/financeiro/comissao',
     '/construtoras',
@@ -397,9 +395,19 @@ export function sanitizeUserPermissions(raw: unknown): UserPermissions {
   }
   if (obj.actions && typeof obj.actions === 'object') {
     const actions = obj.actions as Record<string, unknown>;
-    for (const item of PERMISSION_ACTIONS) {
-      if (typeof actions[item.key] === 'boolean') {
-        next.actions[item.key] = actions[item.key] as boolean;
+    const verbs = new Set(['view', 'create', 'edit', 'delete']);
+    for (const [key, value] of Object.entries(actions)) {
+      if (typeof value !== 'boolean') continue;
+      if (PERMISSION_ACTIONS.some((item) => item.key === key)) {
+        next.actions[key] = value;
+        continue;
+      }
+      const [moduleKey, verb] = key.split('.');
+      if (
+        verbs.has(verb) &&
+        PERMISSION_MODULES.some((item) => item.key === moduleKey)
+      ) {
+        next.actions[key] = value;
       }
     }
   }
@@ -455,6 +463,8 @@ export function defaultsFromRole(role: Role): UserPermissions {
     'financeiro.receber.delete': finUser && Boolean(modules.financeiro),
     'financeiro.fluxo': finUser && Boolean(modules.financeiro),
     'financeiro.comissao': Boolean(modules.comissao),
+    'vendas.importar':
+      role === Role.admin || role === Role.gerente || role === Role.super_admin,
     'financeiro.export': role === Role.admin,
     'muralChaves.gerenciar':
       role === Role.admin ||
@@ -463,6 +473,20 @@ export function defaultsFromRole(role: Role): UserPermissions {
     'muralChaves.identificador':
       role === Role.admin || role === Role.super_admin,
   };
+
+  for (const item of PERMISSION_MODULES) {
+    if (modules[item.key] !== true) continue;
+    const view = `${item.key}.view`;
+    const create = `${item.key}.create`;
+    const edit = `${item.key}.edit`;
+    const remove = `${item.key}.delete`;
+    if (actions[view] === undefined) actions[view] = true;
+    if (actions[create] === undefined) actions[create] = true;
+    if (actions[edit] === undefined) actions[edit] = true;
+    if (actions[remove] === undefined) {
+      actions[remove] = role === Role.admin || role === Role.super_admin;
+    }
+  }
 
   return { modules, actions };
 }
@@ -477,13 +501,72 @@ export function mergePermissions(
   };
 }
 
+export function storedModuleEnabled(
+  stored: UserPermissions | null | undefined,
+  moduleKey: string,
+): boolean {
+  return stored?.modules?.[moduleKey] === true;
+}
+
+/** Módulo ligado para este usuário e que o cargo, sozinho, não traz. */
+export function moduleGrantedBeyondRole(
+  role: Role,
+  stored: UserPermissions | null | undefined,
+  moduleKey: string,
+): boolean {
+  if (stored?.modules?.[moduleKey] !== true) return false;
+  return defaultsFromRole(role).modules[moduleKey] !== true;
+}
+
+function grantActionsOfExtraModules(
+  role: Role,
+  stored: UserPermissions | null | undefined,
+  merged: UserPermissions,
+) {
+  if (!stored?.modules) return;
+  const defaults = defaultsFromRole(role);
+  for (const item of PERMISSION_MODULES) {
+    if (stored.modules[item.key] !== true) continue;
+    if (defaults.modules[item.key] === true) continue;
+    merged.modules[item.key] = true;
+    for (const action of PERMISSION_ACTIONS) {
+      const sameModule = action.module === item.key;
+      const comissao =
+        item.key === 'comissao' && action.key === 'financeiro.comissao';
+      const financeiro =
+        item.key === 'financeiro' && action.module === 'financeiro';
+      if (sameModule || comissao || financeiro) {
+        if (action.key === 'vendas.importar') continue;
+        if (stored.actions?.[action.key] === false) continue;
+        merged.actions[action.key] = true;
+      }
+    }
+  }
+}
+
 export function effectivePermissions(
   role: Role,
   stored?: UserPermissions | null,
 ): UserPermissions {
   const merged = mergePermissions(defaultsFromRole(role), stored);
-  if (role === Role.corretor) merged.modules.presenca = false;
+  if (role === Role.corretor && stored?.modules?.presenca !== true) {
+    merged.modules.presenca = false;
+  }
+  grantActionsOfExtraModules(role, stored, merged);
   return merged;
+}
+
+/** Planilha de vendas: permissão explícita, ou módulo Vendas ligado sem essa ação desligada. */
+export function canImportVendasPlanilha(
+  role: Role,
+  stored: UserPermissions | null | undefined,
+): boolean {
+  if (stored?.actions?.['vendas.importar'] === false) return false;
+  if (stored?.actions?.['vendas.importar'] === true) return true;
+  if (role === Role.admin || role === Role.gerente || role === Role.super_admin) {
+    return true;
+  }
+  return stored?.modules?.vendas === true && stored?.actions?.['vendas.create'] !== false;
 }
 
 export function hasUserAction(
@@ -517,9 +600,14 @@ const SENSITIVE_WRITE_PREFIXES = ['users', 'tenants', 'equipes', 'presenca'] as 
  * Módulos de permissão que liberam um path da API além do @Roles.
  * Um path pode mapear para mais de um módulo (ex.: ranking serve Dashboard e Taxa).
  */
-export function modulesForApiPath(rawPath: string): string[] {
-  const path = rawPath.split('?')[0].replace(/^\/+/, '').toLowerCase();
+export function modulesForApiPath(rawPath: string, method?: string): string[] {
+  const path = rawPath
+    .split('?')[0]
+    .replace(/^\/+/, '')
+    .toLowerCase()
+    .replace(/^api\//, '');
 
+  if (path.startsWith('leads-frios')) return ['leads'];
   if (path.startsWith('leads/monitoramento')) return ['atrasos'];
   if (path.startsWith('leads/perdidos') || path.startsWith('leads/clientes-perdidos')) {
     return path.includes('clientes-perdidos')
@@ -545,11 +633,29 @@ export function modulesForApiPath(rawPath: string): string[] {
   if (path.startsWith('contratos')) return ['contratos'];
   if (path.startsWith('funis')) return ['funil'];
   if (path.startsWith('leads')) return ['leads'];
-  if (path.startsWith('agenda')) return ['agenda'];
+  if (path.startsWith('agenda') || path.startsWith('tarefas') || path.startsWith('lembretes')) {
+    return ['agenda'];
+  }
+  if (path.startsWith('rh') || path.startsWith('funcionarios')) return ['usuarios'];
+  if (path.startsWith('atendimento')) return ['leads'];
+  if (path.startsWith('listas-documentos')) return ['documentacao'];
+  if (path.startsWith('arquivos')) return ['documentacao', 'leads'];
+  if (path.startsWith('users/') && path.includes('/presence')) {
+    return ['usuarios', 'presenca'];
+  }
   if (path.startsWith('users')) return ['usuarios'];
-  if (path.startsWith('equipes')) return ['equipes'];
+  if (path.startsWith('equipes')) {
+    const reading =
+      httpPermissionVerb(method ?? 'GET') === 'view' && !path.includes('/opcoes/');
+    return reading
+      ? ['equipes', 'vendas', 'documentacao', 'corretores', 'leads', 'funil', 'agenda']
+      : ['equipes'];
+  }
   if (path.startsWith('analise')) return ['analise'];
   if (path.startsWith('metas')) return ['metas'];
+  if (path.startsWith('integrations/meta') || path.startsWith('integrations/grupozap')) {
+    return ['conexoes'];
+  }
   if (path.startsWith('catalog')) return ['configuracoes'];
   if (path.startsWith('construtoras')) return ['construtoras'];
   if (path.startsWith('portal-proprietario')) return [];
@@ -566,9 +672,51 @@ export function modulesForApiPath(rawPath: string): string[] {
   if (path.startsWith('treinamento')) return ['treinamento'];
   if (path.startsWith('triagem')) return ['triagem'];
   if (path.startsWith('localidades')) return ['imoveis', 'construtoras'];
+  if (
+    path.startsWith('captacao/imoveis') ||
+    (path.startsWith('captacao/proprietarios') && !path.includes('/portal'))
+  ) {
+    return ['imoveis'];
+  }
   if (path.startsWith('captacao')) return ['captacao'];
   if (path.startsWith('locacao')) return ['locacao'];
   return [];
+}
+
+export type HttpPermissionVerb = 'view' | 'create' | 'edit' | 'delete';
+
+export function httpPermissionVerb(method: string): HttpPermissionVerb | null {
+  const verb = method.toUpperCase();
+  if (verb === 'GET' || verb === 'HEAD') return 'view';
+  if (verb === 'POST') return 'create';
+  if (verb === 'PUT' || verb === 'PATCH') return 'edit';
+  if (verb === 'DELETE') return 'delete';
+  return null;
+}
+
+/** Ação do método HTTP no módulo. `false` explícito no JSON bloqueia, mesmo com o cargo. */
+export function hasModuleVerb(
+  role: Role,
+  stored: UserPermissions | null | undefined,
+  moduleKey: string,
+  verb: HttpPermissionVerb,
+): boolean {
+  if (moduleKey === 'conexoes' && verb !== 'view') return false;
+  const key = `${moduleKey}.${verb}`;
+  if (stored?.actions?.[key] === false) return false;
+  const effective = effectivePermissions(role, stored);
+  if (effective.actions[key] === true) return true;
+  if (
+    moduleKey === 'documentacao' &&
+    stored?.modules?.documentacao === true
+  ) {
+    return true;
+  }
+  if (effective.actions[key] === false) return false;
+  if (verb === 'view' && effective.modules[moduleKey] === true) return true;
+  // Módulo salvo como ligado e verbo sem false explícito: a tela de
+  // permissões mostra Criar/Editar/Excluir ligados nesse caso.
+  return stored?.modules?.[moduleKey] === true;
 }
 
 export function isSensitiveApiWrite(rawPath: string, method: string): boolean {

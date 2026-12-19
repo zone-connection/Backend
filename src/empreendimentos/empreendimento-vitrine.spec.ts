@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  aplicarValorM2NaVitrine,
   catalogoFromTipologias,
   normalizeEmpreendimentoVitrine,
 } from './empreendimento-vitrine';
@@ -39,7 +40,9 @@ describe('empreendimento tipologias', () => {
     assert.equal(vitrine?.areaMax, 90);
     assert.equal(vitrine?.valorMax, 610000);
     assert.equal(vitrine?.suites, 1);
-    assert.equal(vitrine?.valorM2, 6176);
+    assert.equal(vitrine?.tipologias[0].valorM2, 6176.47);
+    assert.equal(vitrine?.tipologias[1].valorM2, 6777.78);
+    assert.equal(vitrine?.valorM2, 6176.47);
     assert.equal(vitrine?.tipologias[0].plantaUrl, 'https://cdn.example.com/planta-varanda.png');
   });
 
@@ -77,6 +80,18 @@ describe('empreendimento tipologias', () => {
     assert.equal(catalogo.valorReferencia, 280000);
     assert.equal(catalogo.valorMax, 980000);
     assert.equal(catalogo.vagas, 0);
+  });
+
+  it('recalcula o valor por m² pelo valor e pela metragem', () => {
+    const vitrine = aplicarValorM2NaVitrine(
+      normalizeEmpreendimentoVitrine({
+        tipologias: [{ nome: 'Tipo', areaM2: 60, valor: 300000, valorM2: 1 }],
+      }),
+      300000,
+      60,
+    );
+    assert.equal(vitrine?.tipologias[0].valorM2, 5000);
+    assert.equal(vitrine?.valorM2, 5000);
   });
 
   it('não apaga vitrine antiga sem tipologias', () => {

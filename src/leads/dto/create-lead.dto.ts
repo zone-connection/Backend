@@ -16,7 +16,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { LEAD_INTERESSES, LEAD_PRIORIDADES, CONTATO_TIPOS } from '../lead.constants';
+import { LEAD_CATEGORIAS, LEAD_INTERESSES, LEAD_PRIORIDADES, CONTATO_TIPOS } from '../lead.constants';
 import { LeadProspeccaoDto } from './lead-prospeccao.dto';
 
 export class CreateLeadDto {
@@ -31,8 +31,9 @@ export class CreateLeadDto {
   nome!: string;
 
   @IsString()
-  @Matches(/^\(\d{2}\) \d{4,5}-\d{4}$/, {
-    message: 'Telefone inválido. Use o formato (81) 99999-9999.',
+  @Matches(/^(\(\d{2}\) \d{4,5}-\d{4}|\+[1-9]\d{7,14})$/, {
+    message:
+      'Telefone inválido. Use (81) 99999-9999 ou um número internacional, ex.: +351912345678.',
   })
   @MaxLength(20)
   telefone!: string;
@@ -44,13 +45,17 @@ export class CreateLeadDto {
   email?: string | null;
 
   @IsOptional()
-  @ValidateIf((_, v) => v !== null && v !== undefined && v !== '')
   @IsString()
   @MaxLength(60)
-  origem?: string | null;
+  origem?: string;
 
   @IsIn(LEAD_INTERESSES, { message: 'Interesse inválido.' })
   interesse!: string;
+
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined && value !== '')
+  @IsIn(LEAD_CATEGORIAS, { message: 'Categoria inválida. Use aluguel ou potencial.' })
+  categoria?: 'aluguel' | 'potencial' | null;
 
   @IsString()
   @MaxLength(80)

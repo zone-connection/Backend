@@ -6,7 +6,15 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { CatalogType, FunilEtapaPapel, FunilTipo, Prisma, Role } from '@prisma/client';
+import {
+  AtrasoLiberacaoDestino,
+  CatalogType,
+  FunilEtapaPapel,
+  FunilTipo,
+  Prisma,
+  Role,
+  TenantPlano,
+} from '@prisma/client';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
 import { PrismaService } from '../prisma/prisma.service';
@@ -57,6 +65,7 @@ const funilSelect = {
   ativo: true,
   inatividadeValor: true,
   inatividadeUnidade: true,
+  notificarAtraso: true,
   atrasoLiberacaoAtiva: true,
   atrasoLiberacaoDestino: true,
   atrasoLiberacaoValor: true,
@@ -120,6 +129,14 @@ export class FunisService {
     requester: AuthenticatedUser,
     tipo: FunilTipo = FunilTipo.comercial,
   ) {
+    if (
+      tipo === FunilTipo.venda_usados ||
+      tipo === FunilTipo.pos_venda
+    ) {
+      throw new BadRequestException(
+        'Venda de usados e pós-venda não estão mais disponíveis.',
+      );
+    }
     const tenantId = requireTenantId(requester);
     return this.ensureTenantHasFunil(tenantId, tipo);
   }
@@ -128,61 +145,6 @@ export class FunisService {
     throw new BadRequestException(
       'A imobiliária usa um único funil comercial. Crie ou edite as etapas desse funil.',
     );
-    const tenantId = requireTenantId(requester);
-    const name = dto.name.trim();
-    if (!name) throw new BadRequestException('Informe o nome do funil.');
-    const tipo = dto.tipo ?? FunilTipo.comercial;
-
-    const clash = await this.prisma.funil.findUnique({
-      where: { tenantId_name: { tenantId, name } },
-    });
-    if (clash) {
-      throw new ConflictException('Já existe um funil com este nome.');
-    }
-
-    const padrao = defaultStagesForTipo(tipo);
-    const etapasInput =
-      dto.etapas && dto.etapas.length > 0
-        ? dto.etapas
-        : dto.usarPadrao === false
-          ? [
-              {
-                label: padrao[0]!.label,
-                color: padrao[0]!.color,
-                papel: FunilEtapaPapel.inicial,
-              },
-            ]
-          : padrao.map((s) => ({
-              label: s.label,
-              color: s.color,
-              sortOrder: s.sortOrder,
-              papel: s.papel ?? null,
-            }));
-
-    const etapasData = this.buildEtapasCreate(etapasInput);
-
-    const ativar = dto.ativar === true;
-    const funil = await this.prisma.$transaction(async (tx) => {
-      if (ativar) {
-        await tx.funil.updateMany({
-          where: whereDeactivateActiveOfTipo(tenantId, tipo),
-          data: { ativo: false },
-        });
-      }
-      const count = await tx.funil.count({ where: { tenantId, tipo } });
-      return tx.funil.create({
-        data: {
-          tenantId,
-          name,
-          tipo,
-          ativo: ativar || count === 0,
-          etapas: { create: etapasData },
-        },
-        select: funilSelect,
-      });
-    });
-
-    return funil;
   }
 
   async update(id: string, dto: UpdateFunilDto, requester: AuthenticatedUser) {
@@ -212,21 +174,52 @@ export class FunisService {
     if (dto.inatividadeUnidade !== undefined) {
       data.inatividadeUnidade = dto.inatividadeUnidade;
     }
+    if (dto.notificarAtraso !== undefined) {
+      data.notificarAtraso = dto.notificarAtraso;
+    }
     const atrasoFieldsTouched =
       dto.atrasoLiberacaoAtiva !== undefined ||
       dto.atrasoLiberacaoDestino !== undefined ||
       dto.atrasoLiberacaoValor !== undefined ||
       dto.atrasoLiberacaoUnidade !== undefined;
-    if (atrasoFieldsTouched && requester.role !== Role.admin) {
-      throw new ForbiddenException(
-        'Somente o administrador pode ativar ou desativar o Caça-lead.',
+    const automacaoTouched = atrasoFieldsTouched || dto.notificarAtraso !== undefined;
+    if (automacaoTouched && requester.role !== Role.admin && requester.role !== Role.super_admin) {
+      const tenant = await this.prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { plano: true },
+      });
+      if (tenant?.plano !== TenantPlano.solo || requester.role !== Role.corretor) {
+        throw new ForbiddenException(
+          'Somente o administrador pode ativar ou desativar o Retrabalho.',
+        );
+      }
+    }
+    if (requester.role === Role.corretor) {
+      const extra = Object.entries(dto).filter(
+        ([key, value]) =>
+          value !== undefined &&
+          key !== 'notificarAtraso' &&
+          key !== 'atrasoLiberacaoAtiva' &&
+          key !== 'atrasoLiberacaoDestino' &&
+          key !== 'atrasoLiberacaoValor' &&
+          key !== 'atrasoLiberacaoUnidade',
       );
+      if (extra.length > 0) {
+        throw new ForbiddenException(
+          'O corretor solo só pode ativar ou desativar a automação de atraso.',
+        );
+      }
+    }
+    if (dto.atrasoLiberacaoDestino === AtrasoLiberacaoDestino.caca_lead) {
+      throw new BadRequestException(
+        'A automação de Caça-lead não está mais disponível.',
+      );
+    }
+    if (atrasoFieldsTouched) {
+      data.atrasoLiberacaoDestino = AtrasoLiberacaoDestino.retrabalho;
     }
     if (dto.atrasoLiberacaoAtiva !== undefined) {
       data.atrasoLiberacaoAtiva = dto.atrasoLiberacaoAtiva;
-    }
-    if (dto.atrasoLiberacaoDestino !== undefined) {
-      data.atrasoLiberacaoDestino = dto.atrasoLiberacaoDestino;
     }
     if (dto.atrasoLiberacaoValor !== undefined) {
       data.atrasoLiberacaoValor = dto.atrasoLiberacaoValor;
@@ -279,21 +272,6 @@ export class FunisService {
     throw new BadRequestException(
       'Não é possível trocar o funil em uso.',
     );
-    const tenantId = requireTenantId(requester);
-    const funil = await this.ensureOwned(id, tenantId);
-
-    await this.prisma.$transaction([
-      this.prisma.funil.updateMany({
-        where: whereDeactivateActiveOfTipo(tenantId, funil.tipo, id),
-        data: { ativo: false },
-      }),
-      this.prisma.funil.update({
-        where: { id },
-        data: { ativo: true },
-      }),
-    ]);
-
-    return this.findOne(id, requester);
   }
 
   /**
@@ -323,75 +301,6 @@ export class FunisService {
     requester: AuthenticatedUser,
   ) {
     throw new BadRequestException('A migração de leads entre funis não está disponível.');
-    const tenantId = requireTenantId(requester);
-    const origem = await this.ensureOwned(id, tenantId);
-    if (origem.tipo !== FunilTipo.comercial) {
-      throw new BadRequestException(
-        'Só é possível migrar leads de um funil comercial.',
-      );
-    }
-    if (id === destinoFunilId) {
-      throw new BadRequestException('Escolha um funil de destino diferente.');
-    }
-
-    const destino = await this.prisma.funil.findFirst({
-      where: { id: destinoFunilId, tenantId, tipo: FunilTipo.comercial },
-      select: funilSelect,
-    });
-    if (!destino) {
-      throw new NotFoundException('Funil de destino não encontrado.');
-    }
-
-    const stage = this.firstStageSlug(destino);
-    const timing = await this.monitoramento.stageChangeData(
-      tenantId,
-      stage,
-      new Date(),
-      destino.id,
-    );
-    const ativosWhere = {
-      tenantId,
-      funilId: origem.id,
-      perdidoAt: null,
-    };
-    const result = await this.prisma.lead.updateMany({
-      where: ativosWhere,
-      data: {
-        funilId: destino.id,
-        ...timing,
-        stage,
-      },
-    });
-    const ignoradosPerdidos = await this.prisma.lead.count({
-      where: {
-        tenantId,
-        funilId: origem.id,
-        perdidoAt: { not: null },
-      },
-    });
-
-    if (result.count > 0 && !destino.ativo) {
-      await this.prisma.funil.updateMany({
-        where: whereDeactivateActiveOfTipo(
-          tenantId,
-          FunilTipo.comercial,
-          destino.id,
-        ),
-        data: { ativo: false },
-      });
-      await this.prisma.funil.update({
-        where: { id: destino.id },
-        data: { ativo: true },
-      });
-    }
-
-    return {
-      ok: true as const,
-      migrados: result.count,
-      ignoradosPerdidos,
-      destinoFunilId: destino.id,
-      stage,
-    };
   }
 
   async remove(id: string, requester: AuthenticatedUser) {
@@ -555,6 +464,13 @@ export class FunisService {
     if (dto.active !== undefined) data.active = dto.active;
     if (dto.papel !== undefined) data.papel = dto.papel;
     if (dto.prazoValor !== undefined) data.prazoValor = dto.prazoValor;
+    const nomeEtapa = (dto.label?.trim() || etapa.label).toLowerCase();
+    const idEtapa = etapa.slug.toLowerCase();
+    const etapaPerdida =
+      nextPapel === FunilEtapaPapel.perdido ||
+      /perdid|perda/.test(nomeEtapa) ||
+      /perdid|perda/.test(idEtapa);
+    if (etapaPerdida) data.prazoValor = null;
     if (dto.prazoUnidade !== undefined) data.prazoUnidade = dto.prazoUnidade;
     if (dto.alertaAntecedenciaPercent !== undefined) {
       data.alertaAntecedenciaPercent = dto.alertaAntecedenciaPercent;
@@ -684,91 +600,6 @@ export class FunisService {
     throw new BadRequestException(
       'As etapas padrão não podem ser restauradas. Edite as etapas do funil comercial.',
     );
-    const tenantId = requireTenantId(requester);
-    const owned = await this.ensureOwned(funilId, tenantId);
-    const stages = defaultStagesForTipo(owned.tipo);
-
-    for (const stage of stages) {
-      const papel = stage.papel ?? null;
-      const existing = await this.prisma.funilEtapa.findFirst({
-        where: { funilId, slug: stage.slug },
-      });
-      if (existing) {
-        if (papel) {
-          await this.clearPapelOnOthers(
-            this.prisma,
-            funilId,
-            papel as FunilEtapaPapel,
-            existing.id,
-          );
-        }
-        await this.prisma.funilEtapa.update({
-          where: { id: existing.id },
-          data: {
-            label: stage.label,
-            color: stage.color,
-            sortOrder: stage.sortOrder,
-            active: true,
-            papel,
-          },
-        });
-        continue;
-      }
-      try {
-        if (papel) {
-          await this.clearPapelOnOthers(
-            this.prisma,
-            funilId,
-            papel as FunilEtapaPapel,
-            null,
-          );
-        }
-        await this.prisma.funilEtapa.create({
-          data: {
-            funilId,
-            label: stage.label,
-            slug: stage.slug,
-            color: stage.color,
-            sortOrder: stage.sortOrder,
-            active: true,
-            papel,
-          },
-        });
-      } catch (err) {
-        if (
-          err instanceof Prisma.PrismaClientKnownRequestError &&
-          err.code === 'P2002'
-        ) {
-          const clash = await this.prisma.funilEtapa.findFirst({
-            where: { funilId, label: stage.label },
-          });
-          if (clash) {
-            if (papel) {
-              await this.clearPapelOnOthers(
-                this.prisma,
-                funilId,
-                papel as FunilEtapaPapel,
-                clash.id,
-              );
-            }
-            await this.prisma.funilEtapa.update({
-              where: { id: clash.id },
-              data: {
-                slug: stage.slug,
-                color: stage.color,
-                sortOrder: stage.sortOrder,
-                active: true,
-                papel,
-              },
-            });
-          }
-        } else {
-          throw err;
-        }
-      }
-    }
-
-    return this.findOne(funilId, requester);
   }
 
   /** Usado por CatalogService / leads — etapas ativas do funil em uso. */
@@ -1028,12 +859,7 @@ export class FunisService {
 
   async ensureTenantOperationFunnels(tenantId: string) {
     await this.reclaimLegacyCommercialFunnels(tenantId);
-    const tipos: FunilTipo[] = [
-      FunilTipo.comercial,
-      FunilTipo.captacao,
-      FunilTipo.venda_usados,
-      FunilTipo.pos_venda,
-    ];
+    const tipos: FunilTipo[] = [FunilTipo.comercial, FunilTipo.captacao];
     for (const tipo of tipos) {
       try {
         await this.ensureTenantHasFunil(tenantId, tipo);
@@ -1202,19 +1028,6 @@ export class FunisService {
     throw new BadRequestException(
       'A recuperação de etapas dos leads não está disponível.',
     );
-    const tenantId = requireTenantId(requester);
-    const owned = await this.ensureOwned(funilId, tenantId);
-    if (owned.tipo !== FunilTipo.comercial) {
-      throw new BadRequestException(
-        'Recuperar etapas dos leads aplica-se somente ao funil comercial.',
-      );
-    }
-    const funil = await this.prisma.funil.findFirst({
-      where: { id: funilId },
-      select: funilSelect,
-    });
-    if (!funil) throw new NotFoundException('Funil não encontrado.');
-    return this.attachOrphanStages(tenantId, funil);
   }
 
   private async uniqueFunilName(tenantId: string, base: string) {
@@ -1274,7 +1087,7 @@ export class FunisService {
   ) {
     const grouped = await this.prisma.lead.groupBy({
       by: ['stage'],
-      where: { tenantId, funilId: funil.id, perdidoAt: null },
+      where: { tenantId, funilId: funil.id, perdidoAt: null, baseFria: false },
     });
     if (grouped.length === 0) return funil;
 

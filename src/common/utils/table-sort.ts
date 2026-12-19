@@ -20,15 +20,18 @@ export class TableSortQueryDto {
 
 type SortDir = 'asc' | 'desc';
 
-/** Prisma `orderBy` para listas: criação ou nome alfabético. */
+/** Prisma `orderBy` para listas: criação ou nome, com id para a página não mudar. */
 export function prismaTableOrderBy(
   sort: string | undefined,
   nameField: 'nome' | 'name' | 'clienteNome' = 'nome',
-): Record<string, SortDir> {
+): Array<Record<string, SortDir>> {
   const alphabetical = sort === 'nome_asc' || sort === 'nome_desc';
   const dir: SortDir = sort?.endsWith('_asc') ? 'asc' : 'desc';
   if (alphabetical) {
-    return { [nameField]: dir };
+    return [{ [nameField]: dir }, { id: 'asc' }];
   }
-  return { createdAt: sort === 'created_asc' ? 'asc' : 'desc' };
+  return [
+    { createdAt: sort === 'created_asc' ? 'asc' : 'desc' },
+    { id: 'asc' },
+  ];
 }

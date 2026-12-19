@@ -4,6 +4,7 @@ export type LeadNotifySnapshot = {
   telefone: string;
   origem: string;
   cidade: string;
+  interesse?: string | null;
 };
 
 export const DEFAULT_CRM_ORIGIN = 'https://www.zoneconnection.com.br';
@@ -177,6 +178,32 @@ export function formatLeadEmailHtml(params: {
 </html>`;
 }
 
+export function reengajamentoWhatsApp(params: {
+  nome: string;
+  campanha: string;
+  perdido: boolean;
+}): string {
+  const situacao = params.perdido
+    ? 'Lead anteriormente marcado como perdido.'
+    : 'Lead ativo no seu funil.';
+  const fechamento = params.perdido
+    ? 'O cliente demonstrou um novo interesse ao se inscrever novamente em uma campanha. Entre em contato para verificar essa nova oportunidade!'
+    : 'O cliente demonstrou um novo interesse. Aproveite a oportunidade para retomar o contato!';
+  return [
+    'Zone Connection — Novo interesse de lead',
+    '',
+    'Olá! Um cliente da sua carteira acabou de se inscrever novamente em uma campanha.',
+    '',
+    `Cliente: ${params.nome}`,
+    '',
+    `Campanha: ${params.campanha}`,
+    '',
+    `Situação: ${situacao}`,
+    '',
+    fechamento,
+  ].join('\n');
+}
+
 /** Texto único do WhatsApp do corretor: sem dados do lead. */
 export function leadChegouWhatsApp(quantidade = 1): string {
   return quantidade > 1
@@ -184,10 +211,15 @@ export function leadChegouWhatsApp(quantidade = 1): string {
     : 'Um lead chegou para você.';
 }
 
+function leadResumoSemContato(lead: LeadNotifySnapshot) {
+  const interesse = lead.interesse?.trim();
+  return interesse ? `${lead.nome} · ${interesse}` : lead.nome;
+}
+
 export function leadAtribuidoCopy(lead: LeadNotifySnapshot) {
   return {
     titulo: `Novo lead atribuído — ${lead.nome}`,
-    corpo: `${lead.nome} · ${lead.telefone} · ${lead.origem} · ${lead.cidade}`,
+    corpo: leadResumoSemContato(lead),
     whatsappTitulo: 'Novo lead atribuído a você',
   };
 }
@@ -195,7 +227,7 @@ export function leadAtribuidoCopy(lead: LeadNotifySnapshot) {
 export function leadPoolCopy(lead: LeadNotifySnapshot) {
   return {
     titulo: `Novo lead no pool — ${lead.nome}`,
-    corpo: `${lead.nome} · ${lead.telefone} · ${lead.origem} · ${lead.cidade}`,
+    corpo: leadResumoSemContato(lead),
     whatsappTitulo: 'Novo lead no pool (sem corretor)',
   };
 }

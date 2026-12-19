@@ -24,7 +24,7 @@ import {
 import { resolveFinanceiroTenantId } from "../common/utils/tenant";
 import { isCorretorLike } from "../common/utils/roles";
 import { corretorTemVendaVinculada } from "../common/utils/corretor-venda";
-import { hasUserModule } from "../common/utils/user-permissions";
+import { hasUserModule, moduleGrantedBeyondRole } from "../common/utils/user-permissions";
 import { PrismaService } from "../prisma/prisma.service";
 import { calcularEncargosAtraso } from "./titulo-atraso";
 import { BaixarTituloDto } from "./dto/baixar-titulo.dto";
@@ -912,7 +912,6 @@ export class FinanceiroService {
   ) {
     this.assertAccess(requester);
     const tenantId = resolveFinanceiroTenantId(requester);
-    await this.syncComissoesParaTitulos(tenantId);
     try {
       await this.extendIndeterminateRecurrences(tenantId);
     } catch {
@@ -1635,6 +1634,8 @@ export class FinanceiroService {
         lead: { select: { corretor: { select: corretorSelect } } },
         gerente: { select: { id: true, name: true } },
         empreendimento: { select: { nome: true } },
+        construtora: { select: { nome: true } },
+        proposta: { select: { unidade: true } },
       },
       orderBy: [{ dataVenda: "desc" }, { createdAt: "desc" }],
     });
@@ -1647,6 +1648,8 @@ export class FinanceiroService {
             documentacaoId: row.id,
             cliente: row.nome,
             empreendimento: row.empreendimento?.nome ?? "",
+            construtora: row.construtora?.nome ?? "",
+            torreBloco: row.proposta?.unidade ?? "",
             dataVenda: isoDateOnly(row.dataVenda ?? row.createdAt),
             vgv: row.vgv!,
             corretorId: corretor?.id ?? null,
@@ -1667,7 +1670,9 @@ export class FinanceiroService {
     await this.assertComissaoAccess(requester);
     const tenantId = resolveFinanceiroTenantId(requester);
     const where: Prisma.FinanceiroComissaoWhereInput = { tenantId };
-    if (isCorretorLike(requester.role)) where.corretorId = requester.id;
+    if (isCorretorLike(requester.role) && !this.veVendasGerais(requester)) {
+      where.corretorId = requester.id;
+    }
     if (requester.role === Role.gerente) {
       // Inclui comissão sem equipe (equipeId null) se o gerente estiver no snapshot.
       where.OR = [
@@ -1675,14 +1680,38 @@ export class FinanceiroService {
         { gerenteId: requester.id },
       ];
     }
-    if (requester.role === Role.admin || requester.role === Role.super_admin) {
+    if (
+      requester.role === Role.admin ||
+      requester.role === Role.super_admin ||
+      this.veVendasGerais(requester)
+    ) {
       await this.syncComissoesParaTitulos(tenantId);
     }
     const rows = await this.prisma.financeiroComissao.findMany({
       where,
       orderBy: { dataVenda: "desc" },
+      include: { notaFiscal: true },
     });
-    return rows.map((row) => this.mapComissao(row, requester));
+    return rows.map((row) => ({
+      ...this.mapComissao(row, requester),
+      notaFiscal: row.notaFiscal
+        ? {
+            id: row.notaFiscal.id,
+            numero: row.notaFiscal.numero,
+            cliente: row.notaFiscal.cliente,
+            vgv: row.notaFiscal.vgv == null ? null : Number(row.notaFiscal.vgv),
+            corretor: row.notaFiscal.corretor,
+            construtora: row.notaFiscal.construtora,
+            empreendimento: row.notaFiscal.empreendimento,
+            torreBloco: row.notaFiscal.torreBloco,
+            dataEmissao: row.notaFiscal.dataEmissao
+              ? isoDateOnly(row.notaFiscal.dataEmissao)
+              : null,
+            arquivoUrl: row.notaFiscal.arquivoUrl,
+            arquivoNome: row.notaFiscal.arquivoNome,
+          }
+        : null,
+    }));
   }
 
   async createComissao(dto: CreateComissaoDto, requester: AuthenticatedUser) {
@@ -1742,6 +1771,7 @@ export class FinanceiroService {
         ),
         status: dto.status ?? FinanceiroComissaoStatus.pendente,
         observacao: (dto.observacao ?? '').trim(),
+        ...(dto.notaFiscalId ? { notaFiscalId: dto.notaFiscalId } : {}),
         ...values,
         ...premiacao,
       },
@@ -1877,6 +1907,7 @@ export class FinanceiroService {
         ),
         status: dto.status ?? FinanceiroComissaoStatus.pendente,
         observacao: (dto.observacao ?? "").trim(),
+        ...(dto.notaFiscalId ? { notaFiscalId: dto.notaFiscalId } : {}),
         ...values,
         ...premiacao,
       },
@@ -1965,6 +1996,7 @@ export class FinanceiroService {
     const percentages = {
       percentualImobiliaria:
         dto.percentualImobiliaria ?? Number(existing.percentualImobiliaria),
+      percentualIss: dto.percentualIss ?? Number(existing.percentualIss ?? 0),
       percentualTributos:
         dto.percentualTributos ?? Number(existing.percentualTributos),
       percentualCorretor:
@@ -2019,6 +2051,9 @@ export class FinanceiroService {
         ...(dto.observacao !== undefined
           ? { observacao: dto.observacao.trim() }
           : {}),
+        ...(dto.notaFiscalId !== undefined
+          ? { notaFiscalId: dto.notaFiscalId || null }
+          : {}),
       },
     });
     if (
@@ -2064,10 +2099,9 @@ export class FinanceiroService {
     const anoAnt = mesFiltro != null ? (mesFiltro === 1 ? y - 1 : y) : y - 1;
     const boundsAnt = slackBoundsVisao(anoAnt, mesAnt);
 
-    await this.syncComissoesParaTitulos(tenantId).catch(() => undefined);
     await this.syncTitulosAtrasados(tenantId).catch(() => undefined);
 
-    const [movJanela, movJanelaAnt, titulosReceber, titulosPagar, movAbertosParceiro, comissoesJanela] =
+    const [movJanela, movJanelaAnt, titulosReceber, titulosPagar, movAbertosParceiro, comissoesJanela, titulosInadimplentes] =
       await Promise.all([
         this.prisma.financeiroMovimento.findMany({
           where: {
@@ -2140,6 +2174,19 @@ export class FinanceiroService {
           },
           orderBy: [{ valor: "desc" }, { vencimento: "asc" }],
         }),
+        this.prisma.financeiroTitulo.findMany({
+          where: {
+            tenantId,
+            status: {
+              in: [
+                FinanceiroTituloStatus.aberto,
+                FinanceiroTituloStatus.atrasado,
+              ],
+            },
+            vencimento: { lt: parseDayStart(todayIsoBrasil()) },
+          },
+          select: { tipo: true, valor: true },
+        }),
       ]);
 
     const movMes = movJanela.filter((r) =>
@@ -2154,6 +2201,12 @@ export class FinanceiroService {
     const aPagarValor = titulosPagar
       .filter((t) => noPeriodoVisao(t.vencimento, y, mesFiltro))
       .reduce((s, t) => s + t.valor, 0);
+    const somaInadimplente = (tipo: FinanceiroTituloTipo) =>
+      titulosInadimplentes
+        .filter((t) => t.tipo === tipo)
+        .reduce((s, t) => s + t.valor, 0);
+    const inadimplenteReceber = somaInadimplente(FinanceiroTituloTipo.receber);
+    const inadimplentePagar = somaInadimplente(FinanceiroTituloTipo.pagar);
     const comissoesAReceberMes = comissoesJanela.filter((t) =>
       noPeriodoVisao(t.vencimento, y, mesFiltro),
     );
@@ -2166,11 +2219,11 @@ export class FinanceiroService {
     const semComissao = <T extends { descricao: string; categoria: string; centro: string; titulo?: { comissaoId: string | null } | null }>(
       rows: T[],
     ) => rows.filter((r) => !this.isMovimentoComissao(r));
-    const receitasMes = sumTipo(movMes, FinanceiroMovimentoTipo.entrada);
-    const despesasMes = sumTipo(
-      semComissao(movMes),
-      FinanceiroMovimentoTipo.saida,
-    );
+    const receitasMes =
+      sumTipo(movMes, FinanceiroMovimentoTipo.entrada) + aReceberValor;
+    const despesasMes =
+      sumTipo(semComissao(movMes), FinanceiroMovimentoTipo.saida) +
+      aPagarValor;
     const receitasAnt = sumTipo(movAnt, FinanceiroMovimentoTipo.entrada);
     const despesasAnt = sumTipo(
       semComissao(movAnt),
@@ -2196,9 +2249,20 @@ export class FinanceiroService {
           (r) => this.classifyDespesaBucket(resolvedNatureza(r)) === bucket,
         )
         .reduce((s, r) => s + r.valor, 0);
-    const despesasFixaMes = sumNatureza(movMes, "fixa");
-    const despesasVariavelMes = sumNatureza(movMes, "variavel");
-    const despesasOutrosMes = sumNatureza(movMes, "outros");
+    const pagarNoPeriodo = titulosPagar.filter((t) =>
+      noPeriodoVisao(t.vencimento, y, mesFiltro),
+    );
+    const somaPagar = (bucket: "fixa" | "variavel" | "outros") =>
+      pagarNoPeriodo
+        .filter(
+          (t) => this.classifyDespesaBucket(t.natureza) === bucket,
+        )
+        .reduce((s, t) => s + t.valor, 0);
+    const despesasFixaMes = sumNatureza(movMes, "fixa") + somaPagar("fixa");
+    const despesasVariavelMes =
+      sumNatureza(movMes, "variavel") + somaPagar("variavel");
+    const despesasOutrosMes =
+      sumNatureza(movMes, "outros") + somaPagar("outros");
 
     const mapPipelineItem = (row: (typeof movMes)[number]) => ({
       id: row.id,
@@ -2223,26 +2287,30 @@ export class FinanceiroService {
       (s, t) => s + t.valor,
       0,
     );
+    const tituloPipeline = (row: (typeof pagarNoPeriodo)[number]) => ({
+      id: row.id,
+      descricao: row.descricao,
+      valor: row.valor,
+      data: isoDateOnly(row.vencimento),
+      centro: row.centro || row.categoria || "",
+      parceiro: row.parceiroNome,
+      status: row.status,
+    });
+    const pipelineDoBucket = (bucket: "fixa" | "variavel" | "outros") =>
+      [
+        ...saidasMes
+          .filter((r) => this.classifyDespesaBucket(resolvedNatureza(r)) === bucket)
+          .map(mapPipelineItem),
+        ...pagarNoPeriodo
+          .filter((t) => this.classifyDespesaBucket(t.natureza) === bucket)
+          .map(tituloPipeline),
+      ]
+        .sort((a, b) => b.valor - a.valor)
+        .slice(0, 40);
     const despesasPipeline = {
-      fixas: saidasMes
-        .filter((r) => this.classifyDespesaBucket(resolvedNatureza(r)) === "fixa")
-        .sort((a, b) => b.valor - a.valor)
-        .slice(0, 40)
-        .map(mapPipelineItem),
-      variaveis: saidasMes
-        .filter(
-          (r) => this.classifyDespesaBucket(resolvedNatureza(r)) === "variavel",
-        )
-        .sort((a, b) => b.valor - a.valor)
-        .slice(0, 40)
-        .map(mapPipelineItem),
-      outros: saidasMes
-        .filter(
-          (r) => this.classifyDespesaBucket(resolvedNatureza(r)) === "outros",
-        )
-        .sort((a, b) => b.valor - a.valor)
-        .slice(0, 40)
-        .map(mapPipelineItem),
+      fixas: pipelineDoBucket("fixa"),
+      variaveis: pipelineDoBucket("variavel"),
+      outros: pipelineDoBucket("outros"),
       comissoes: [
         ...comissoesAReceberMes.map((row) => ({
           id: row.id,
@@ -2297,6 +2365,9 @@ export class FinanceiroService {
         comissoesAReceberMes: comissoesAReceberMesValor,
         aReceber: aReceberValor,
         aPagar: aPagarValor,
+        inadimplenteReceber,
+        inadimplentePagar,
+        inadimplente: inadimplenteReceber + inadimplentePagar,
         resultadoMes,
         evolucaoReceitas: evolucao(receitasMes, receitasAnt),
         evolucaoDespesas: evolucao(despesasMes, despesasAnt),
@@ -3182,6 +3253,7 @@ export class FinanceiroService {
           valor: true,
           vencimento: true,
           comissaoId: true,
+          natureza: true,
         },
       }),
       this.prisma.financeiroMovimento.findMany({
@@ -3235,23 +3307,37 @@ export class FinanceiroService {
           r.tipo === FinanceiroMovimentoTipo.saida &&
           !this.isMovimentoComissao(r),
       );
+      const pagarMes = titulosAbertos.filter(
+        (t) =>
+          t.tipo === FinanceiroTituloTipo.pagar &&
+          isoDateOnly(t.vencimento).slice(0, 7) === key,
+      );
+      const somaPagar = (bucket: "fixa" | "variavel") =>
+        pagarMes
+          .filter((t) => this.classifyDespesaBucket(t.natureza) === bucket)
+          .reduce((s, t) => s + t.valor, 0);
+      const aReceberMes = aReceberPorMes.get(key) ?? 0;
+      const aPagarMes = aPagarPorMes.get(key) ?? 0;
       return {
         mes,
-        receitas: rows
-          .filter((r) => r.tipo === FinanceiroMovimentoTipo.entrada)
-          .reduce((s, r) => s + r.valor, 0),
-        despesas: saidas.reduce((s, r) => s + r.valor, 0),
-        variaveis: saidas
-          .filter(
-            (r) =>
-              this.classifyDespesaBucket(resolvedNatureza(r)) === "variavel",
-          )
-          .reduce((s, r) => s + r.valor, 0),
-        fixas: saidas
-          .filter(
-            (r) => this.classifyDespesaBucket(resolvedNatureza(r)) === "fixa",
-          )
-          .reduce((s, r) => s + r.valor, 0),
+        receitas:
+          rows
+            .filter((r) => r.tipo === FinanceiroMovimentoTipo.entrada)
+            .reduce((s, r) => s + r.valor, 0) + aReceberMes,
+        despesas: saidas.reduce((s, r) => s + r.valor, 0) + aPagarMes,
+        variaveis:
+          saidas
+            .filter(
+              (r) =>
+                this.classifyDespesaBucket(resolvedNatureza(r)) === "variavel",
+            )
+            .reduce((s, r) => s + r.valor, 0) + somaPagar("variavel"),
+        fixas:
+          saidas
+            .filter(
+              (r) => this.classifyDespesaBucket(resolvedNatureza(r)) === "fixa",
+            )
+            .reduce((s, r) => s + r.valor, 0) + somaPagar("fixa"),
         comissoesAReceber: comissaoPorMes.get(key) ?? 0,
         aReceber: aReceberPorMes.get(key) ?? 0,
         aPagar: aPagarPorMes.get(key) ?? 0,
@@ -3637,7 +3723,6 @@ export class FinanceiroService {
   ): Promise<FluxoEvento[]> {
     await this.extendIndeterminateRecurrences(tenantId).catch(() => undefined);
     await this.syncTitulosAtrasados(tenantId).catch(() => undefined);
-    await this.syncComissoesParaTitulos(tenantId).catch(() => undefined);
     const fromDate = parseDayStart(from);
     const toExclusive = parseDayEnd(to);
 
@@ -3682,8 +3767,7 @@ export class FinanceiroService {
       ) {
         continue;
       }
-      const natureza =
-        m.status === FinanceiroTituloStatus.pago ? "realizado" : "previsto";
+      const natureza = "realizado";
       eventos.push({
         data: isoDateOnly(m.data),
         tipo: m.tipo === FinanceiroMovimentoTipo.entrada ? "entrada" : "saida",
@@ -4207,6 +4291,8 @@ export class FinanceiroService {
       vgv: Number(row.vgv),
       percentualImobiliaria: Number(row.percentualImobiliaria),
       comissaoBruta: Number(row.comissaoBruta),
+      percentualIss: Number(row.percentualIss ?? 0),
+      valorIss: Number(row.valorIss ?? 0),
       percentualTributos: Number(row.percentualTributos),
       valorTributos: Number(row.valorTributos),
       comissaoLiquida: Number(row.comissaoLiquida),
@@ -4231,10 +4317,12 @@ export class FinanceiroService {
       valorPremiacaoGerente: Number(row.valorPremiacaoGerente),
       valorPremiacaoRestante: Number(row.valorPremiacaoRestante),
     };
-    if (isCorretorLike(requester.role)) {
+    if (isCorretorLike(requester.role) && !this.veVendasGerais(requester)) {
       const {
         percentualImobiliaria: _percentualImobiliaria,
         comissaoBruta: _comissaoBruta,
+        percentualIss: _percentualIss,
+        valorIss: _valorIss,
         percentualTributos: _percentualTributos,
         valorTributos: _valorTributos,
         comissaoLiquida: _comissaoLiquida,
@@ -4275,6 +4363,7 @@ export class FinanceiroService {
     vgv: number,
     input: {
       percentualImobiliaria: number;
+      percentualIss?: number;
       percentualTributos: number;
       percentualCorretor: number;
       percentualGerente: number;
@@ -4300,10 +4389,11 @@ export class FinanceiroService {
     const comissaoBruta = money(
       vgvDecimal.mul(percent(input.percentualImobiliaria)),
     );
-    const valorTributos = money(
-      comissaoBruta.mul(percent(input.percentualTributos)),
-    );
-    const comissaoLiquida = money(comissaoBruta.minus(valorTributos));
+    const percentualIss = input.percentualIss ?? 0;
+    const valorIss = money(comissaoBruta.mul(percent(percentualIss)));
+    const aposIss = money(comissaoBruta.minus(valorIss));
+    const valorTributos = money(aposIss.mul(percent(input.percentualTributos)));
+    const comissaoLiquida = money(aposIss.minus(valorTributos));
     const valorCorretor = money(
       comissaoLiquida.mul(percent(input.percentualCorretor)),
     );
@@ -4324,6 +4414,8 @@ export class FinanceiroService {
       vgv: vgvDecimal,
       percentualImobiliaria: input.percentualImobiliaria,
       comissaoBruta,
+      percentualIss,
+      valorIss,
       percentualTributos: input.percentualTributos,
       valorTributos,
       comissaoLiquida,
@@ -4404,6 +4496,7 @@ export class FinanceiroService {
     valorSocios: Prisma.Decimal | number;
     valorCorretor: Prisma.Decimal | number;
     valorGerente: Prisma.Decimal | number;
+    valorIss?: Prisma.Decimal | number;
     valorTributos: Prisma.Decimal | number;
     valorPremiacaoCorretor?: Prisma.Decimal | number;
     valorPremiacaoImposto?: Prisma.Decimal | number;
@@ -4458,6 +4551,15 @@ export class FinanceiroService {
         categoria: "Comissão gerente",
         centro: "Comissão gerente",
         parceiroNome: row.gerente.trim() || "Gerente",
+      },
+      {
+        papel: "iss",
+        label: "ISS",
+        tipo: FinanceiroTituloTipo.pagar,
+        valor: money(row.valorIss),
+        categoria: "ISS",
+        centro: "Impostos",
+        parceiroNome: "ISS",
       },
       {
         papel: "tributos",
@@ -4572,6 +4674,7 @@ export class FinanceiroService {
     valorSocios: Prisma.Decimal | number;
     valorCorretor: Prisma.Decimal | number;
     valorGerente: Prisma.Decimal | number;
+    valorIss?: Prisma.Decimal | number;
     valorTributos: Prisma.Decimal | number;
     valorPremiacaoCorretor?: Prisma.Decimal | number;
     valorPremiacaoImposto?: Prisma.Decimal | number;
@@ -4655,36 +4758,28 @@ export class FinanceiroService {
           },
         });
         if (deveEstarPago) {
-          if (current.movimento) {
-            await this.prisma.financeiroMovimento.update({
-              where: { id: current.movimento.id },
-              data: {
-                descricao,
-                valor: peca.valor,
-                categoria: peca.categoria,
-                centro: peca.centro,
-                parceiroNome: peca.parceiroNome,
-                natureza:
-                  peca.tipo === FinanceiroTituloTipo.pagar
-                    ? FinanceiroDespesaNatureza.variavel
-                    : null,
-                tipo:
-                  peca.tipo === FinanceiroTituloTipo.receber
-                    ? FinanceiroMovimentoTipo.entrada
-                    : FinanceiroMovimentoTipo.saida,
-              },
-            });
-          } else {
-            await this.prisma.financeiroMovimento.create({
-              data: this.movimentoDaPecaComissao(
-                peca,
-                descricao,
-                row.tenantId,
-                current.id,
-                dataPagamento ?? dataPagamentoDefault,
-              ),
-            });
-          }
+          const dataMov = this.movimentoDaPecaComissao(
+            peca,
+            descricao,
+            row.tenantId,
+            current.id,
+            dataPagamento ?? dataPagamentoDefault,
+          );
+          await this.prisma.financeiroMovimento.upsert({
+            where: { tituloId: current.id },
+            update: {
+              descricao: dataMov.descricao,
+              valor: dataMov.valor,
+              categoria: dataMov.categoria,
+              centro: dataMov.centro,
+              parceiroNome: dataMov.parceiroNome,
+              natureza: dataMov.natureza,
+              tipo: dataMov.tipo,
+              status: dataMov.status,
+              data: dataMov.data,
+            },
+            create: dataMov,
+          });
         } else if (current.movimento) {
           await this.prisma.financeiroMovimento.delete({
             where: { id: current.movimento.id },
@@ -4718,14 +4813,27 @@ export class FinanceiroService {
           },
         });
         if (comissaoPaga) {
-          await tx.financeiroMovimento.create({
-            data: this.movimentoDaPecaComissao(
-              peca,
-              descricao,
-              row.tenantId,
-              titulo.id,
-              dataPagamentoDefault,
-            ),
+          const dataMov = this.movimentoDaPecaComissao(
+            peca,
+            descricao,
+            row.tenantId,
+            titulo.id,
+            dataPagamentoDefault,
+          );
+          await tx.financeiroMovimento.upsert({
+            where: { tituloId: titulo.id },
+            update: {
+              descricao: dataMov.descricao,
+              valor: dataMov.valor,
+              categoria: dataMov.categoria,
+              centro: dataMov.centro,
+              parceiroNome: dataMov.parceiroNome,
+              natureza: dataMov.natureza,
+              tipo: dataMov.tipo,
+              status: dataMov.status,
+              data: dataMov.data,
+            },
+            create: dataMov,
           });
         }
       });
@@ -4829,7 +4937,10 @@ export class FinanceiroService {
       hasUserModule(requester.role, requester.permissions, "comissao") ||
       hasUserModule(requester.role, requester.permissions, "financeiro")
     ) {
-      if (isCorretorLike(requester.role)) {
+      const comissaoLiberada =
+        moduleGrantedBeyondRole(requester.role, requester.permissions, "comissao") ||
+        moduleGrantedBeyondRole(requester.role, requester.permissions, "financeiro");
+      if (isCorretorLike(requester.role) && !comissaoLiberada) {
         const tenantId = requester.tenantId;
         if (
           !tenantId ||
@@ -4848,7 +4959,21 @@ export class FinanceiroService {
     throw new ForbiddenException("Você não possui acesso às comissões.");
   }
 
+  /** Permissão de Financeiro equivale ao admin dentro do módulo. */
+  private veVendasGerais(requester: AuthenticatedUser): boolean {
+    return (
+      moduleGrantedBeyondRole(requester.role, requester.permissions, "financeiro") ||
+      moduleGrantedBeyondRole(requester.role, requester.permissions, "comissao")
+    );
+  }
+
   private assertComissaoWrite(requester: AuthenticatedUser) {
+    if (
+      moduleGrantedBeyondRole(requester.role, requester.permissions, "comissao") ||
+      moduleGrantedBeyondRole(requester.role, requester.permissions, "financeiro")
+    ) {
+      return;
+    }
     if (
       requester.role !== Role.admin &&
       requester.role !== Role.super_admin &&

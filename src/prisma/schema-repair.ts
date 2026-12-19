@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from './prisma.service';
 import { ensureLembretesPessoaisSchema } from '../lembretes/lembretes.schema';
+import { ensureCrmComercialSchema } from '../crm-comercial/crm-comercial.schema';
 
 const logger = new Logger('SchemaRepair');
 
@@ -23,6 +24,9 @@ const POS_VENDA_STATEMENTS = [
   `ALTER TYPE "FunilEtapaPapel" ADD VALUE IF NOT EXISTS 'concluido'`,
   `ALTER TYPE "FunilEtapaPapel" ADD VALUE IF NOT EXISTS 'aprovado'`,
   `ALTER TYPE "FunilEtapaPapel" ADD VALUE IF NOT EXISTS 'reprovado'`,
+  `ALTER TYPE "FunilEtapaPapel" ADD VALUE IF NOT EXISTS 'proposta'`,
+  `ALTER TABLE "documentacoes" ADD COLUMN IF NOT EXISTS "jornada" JSONB`,
+  `ALTER TABLE "documentacoes" ADD COLUMN IF NOT EXISTS "vendaSemProposta" BOOLEAN NOT NULL DEFAULT false`,
   `ALTER TYPE "FunilTipo" ADD VALUE IF NOT EXISTS 'pos_venda'`,
   `
     ALTER TABLE "vendas_usado"
@@ -112,12 +116,47 @@ const ROLETA_STATEMENTS = [
     ALTER TABLE "leads"
       ADD COLUMN IF NOT EXISTS "roletaAtribuidoAt" TIMESTAMP(3),
       ADD COLUMN IF NOT EXISTS "roletaPrazoAt" TIMESTAMP(3),
-      ADD COLUMN IF NOT EXISTS "roletaRedistribuido" BOOLEAN NOT NULL DEFAULT false
+      ADD COLUMN IF NOT EXISTS "roletaRedistribuido" BOOLEAN NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS "historicoPendente" BOOLEAN NOT NULL DEFAULT false
+  `,
+  `
+    ALTER TABLE "documentacoes"
+      ADD COLUMN IF NOT EXISTS "vendaSemProposta" BOOLEAN NOT NULL DEFAULT false
+  `,
+  `
+    ALTER TABLE "documentacoes"
+      ADD COLUMN IF NOT EXISTS "vendaSemProposta" BOOLEAN NOT NULL DEFAULT false
   `,
   `CREATE INDEX IF NOT EXISTS "leads_roletaPrazoAt_idx" ON "leads"("roletaPrazoAt")`,
   `
     ALTER TABLE "lead_fila_configs"
-      ADD COLUMN IF NOT EXISTS "redistribuirMinutos" INTEGER NOT NULL DEFAULT 0
+      ADD COLUMN IF NOT EXISTS "redistribuirMinutos" INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "filaEquipes" BOOLEAN NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS "filtroCampanhas" BOOLEAN NOT NULL DEFAULT false,
+      ADD COLUMN IF NOT EXISTS "outrosCanaisNaFila" BOOLEAN NOT NULL DEFAULT false
+  `,
+  `
+    ALTER TABLE "lead_fila_membros"
+      ALTER COLUMN "userId" DROP NOT NULL,
+      ADD COLUMN IF NOT EXISTS "equipeId" TEXT
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS "lead_fila_campanhas" (
+      "id" TEXT NOT NULL,
+      "membroId" TEXT NOT NULL,
+      "canal" TEXT NOT NULL,
+      "chave" TEXT NOT NULL,
+      "nome" TEXT NOT NULL,
+      CONSTRAINT "lead_fila_campanhas_pkey" PRIMARY KEY ("id")
+    )
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS "lead_fila_campanhas_membroId_chave_key"
+      ON "lead_fila_campanhas"("membroId", "chave")
+  `,
+  `
+    CREATE UNIQUE INDEX IF NOT EXISTS "lead_fila_membros_configId_equipeId_key"
+      ON "lead_fila_membros"("configId", "equipeId")
   `,
 ];
 
@@ -374,6 +413,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     );
   }
   try {
+    await ensureComissaoIssSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o ISS da comissão.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
     await ensureLeadAtribuicaoSchema(prisma);
   } catch (err) {
     logger.error(
@@ -381,6 +428,209 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
       err instanceof Error ? err.stack : err,
     );
   }
+  try {
+    await ensureLeadInscricaoSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o histórico de inscrições de campanha.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureAssinaturaAvisosSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar os avisos de assinatura.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureIntegracaoChamadaSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o schema de chamadas da integração.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureConstrutoraCepSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o CEP das construtoras.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureMetaRhFormsSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar os formulários Meta do RH.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureCrmComercialSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o CRM Comercial.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+}
+
+export async function ensureMetaRhFormsSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "tenant_meta_rh_forms" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "pageId" TEXT NOT NULL,
+      "formId" TEXT NOT NULL,
+      "formName" TEXT NOT NULL DEFAULT '',
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "tenant_meta_rh_forms_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "tenant_meta_rh_forms_tenantId_formId_key"
+      ON "tenant_meta_rh_forms"("tenantId", "formId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "tenant_meta_rh_forms_tenantId_pageId_idx"
+      ON "tenant_meta_rh_forms"("tenantId", "pageId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'tenant_meta_rh_forms_tenantId_fkey'
+      ) THEN
+        ALTER TABLE "tenant_meta_rh_forms"
+          ADD CONSTRAINT "tenant_meta_rh_forms_tenantId_fkey"
+          FOREIGN KEY ("tenantId") REFERENCES "tenants"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "rh_candidatos"
+      ADD COLUMN IF NOT EXISTS "origem" TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "campanhaNome" TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "formId" TEXT,
+      ADD COLUMN IF NOT EXISTS "formNome" TEXT NOT NULL DEFAULT ''
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "rh_candidatos_formId_idx"
+      ON "rh_candidatos"("formId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "rh_candidato_meta_links" (
+      "id" TEXT NOT NULL,
+      "candidatoId" TEXT NOT NULL,
+      "leadgenId" TEXT NOT NULL,
+      "pageId" TEXT NOT NULL,
+      "formId" TEXT,
+      "formName" TEXT,
+      "campaignId" TEXT,
+      "campaignName" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "rh_candidato_meta_links_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "rh_candidato_meta_links_leadgenId_key"
+      ON "rh_candidato_meta_links"("leadgenId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "rh_candidato_meta_links_candidatoId_idx"
+      ON "rh_candidato_meta_links"("candidatoId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'rh_candidato_meta_links_candidatoId_fkey'
+      ) THEN
+        ALTER TABLE "rh_candidato_meta_links"
+          ADD CONSTRAINT "rh_candidato_meta_links_candidatoId_fkey"
+          FOREIGN KEY ("candidatoId") REFERENCES "rh_candidatos"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
+  `);
+}
+
+export async function ensureConstrutoraCepSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "construtoras" ADD COLUMN IF NOT EXISTS "cep" TEXT`,
+  );
+}
+
+export async function ensureIntegracaoChamadaSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "integracao_chamadas" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "externalId" TEXT NOT NULL,
+      "leadId" TEXT,
+      "telefone" TEXT NOT NULL DEFAULT '',
+      "funilId" TEXT,
+      "etapaSlug" TEXT,
+      "inicioEm" TIMESTAMP(3),
+      "fimEm" TIMESTAMP(3),
+      "resumo" TEXT NOT NULL DEFAULT '',
+      "transcricao" TEXT NOT NULL DEFAULT '',
+      "audioUrl" TEXT NOT NULL DEFAULT '',
+      "resultado" TEXT NOT NULL DEFAULT '',
+      "imoveisOfertados" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "integracao_chamadas_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "integracao_chamadas"
+      ADD COLUMN IF NOT EXISTS "audioUrl" TEXT NOT NULL DEFAULT ''
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "integracao_chamadas_tenantId_externalId_key"
+      ON "integracao_chamadas"("tenantId", "externalId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'integracao_chamadas_tenantId_fkey'
+      ) THEN
+        ALTER TABLE "integracao_chamadas"
+          ADD CONSTRAINT "integracao_chamadas_tenantId_fkey"
+          FOREIGN KEY ("tenantId") REFERENCES "tenants"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
+  `);
+}
+
+export async function ensureAssinaturaAvisosSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "platform_contratos"
+      ADD COLUMN IF NOT EXISTS "avisoVencimentoEnviadoEm" TIMESTAMP(3),
+      ADD COLUMN IF NOT EXISTS "avisoAtrasoEnviadoEm" TIMESTAMP(3)
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "financeiro_titulos"
+      ADD COLUMN IF NOT EXISTS "avisoAtrasoEnviadoEm" TIMESTAMP(3),
+      ADD COLUMN IF NOT EXISTS "avisoProximoEnviadoEm" TIMESTAMP(3)
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "tenants"
+      ADD COLUMN IF NOT EXISTS "mensalidadeVencimento" TIMESTAMP(3),
+      ADD COLUMN IF NOT EXISTS "mensalidadeResponsavelEmail" TEXT NOT NULL DEFAULT '',
+      ADD COLUMN IF NOT EXISTS "mensalidadeAvisoPara" TIMESTAMP(3),
+      ADD COLUMN IF NOT EXISTS "emailOperacional" BOOLEAN NOT NULL DEFAULT true,
+      ADD COLUMN IF NOT EXISTS "leadsAtrasadosLimite" INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "leadsAtrasadosAvisoEm" TIMESTAMP(3)
+  `);
 }
 
 export async function ensureMfaSchema(prisma: PrismaService) {
@@ -427,6 +677,46 @@ export async function ensureMfaSchema(prisma: PrismaService) {
   `);
 }
 
+export async function ensureComissaoIssSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "financeiro_comissoes"
+      ADD COLUMN IF NOT EXISTS "percentualIss" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "valorIss" DECIMAL(18, 2) NOT NULL DEFAULT 0
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "financeiro_notas_fiscais" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "numero" TEXT NOT NULL,
+      "cliente" TEXT NOT NULL DEFAULT '',
+      "vgv" DECIMAL(18, 2),
+      "corretor" TEXT NOT NULL DEFAULT '',
+      "construtora" TEXT NOT NULL DEFAULT '',
+      "empreendimento" TEXT NOT NULL DEFAULT '',
+      "torreBloco" TEXT NOT NULL DEFAULT '',
+      "dataEmissao" TIMESTAMP(3),
+      "arquivoUrl" TEXT NOT NULL DEFAULT '',
+      "arquivoNome" TEXT NOT NULL DEFAULT '',
+      "arquivoPublicId" TEXT NOT NULL DEFAULT '',
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "financeiro_notas_fiscais_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "financeiro_comissoes"
+      ADD COLUMN IF NOT EXISTS "notaFiscalId" TEXT
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "financeiro_comissoes_notaFiscalId_idx"
+      ON "financeiro_comissoes"("notaFiscalId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "financeiro_notas_fiscais_tenantId_idx"
+      ON "financeiro_notas_fiscais"("tenantId")
+  `);
+}
+
 export async function ensureLeadAtribuicaoSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(`
     DO $$
@@ -460,6 +750,55 @@ export async function ensureLeadAtribuicaoSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(`
     CREATE INDEX IF NOT EXISTS "lead_reatribuicoes_leadId_createdAt_idx"
       ON "lead_reatribuicoes"("leadId", "createdAt")
+  `);
+}
+
+export async function ensureLeadInscricaoSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "lead_inscricoes_campanha" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "leadId" TEXT NOT NULL,
+      "leadgenId" TEXT NOT NULL,
+      "campanha" TEXT NOT NULL,
+      "origem" TEXT NOT NULL DEFAULT 'Meta',
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "lead_inscricoes_campanha_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "lead_inscricoes_campanha_leadgenId_key"
+      ON "lead_inscricoes_campanha"("leadgenId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "lead_inscricoes_campanha_leadId_createdAt_idx"
+      ON "lead_inscricoes_campanha"("leadId", "createdAt")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'lead_inscricoes_campanha_tenantId_fkey'
+      ) THEN
+        ALTER TABLE "lead_inscricoes_campanha"
+          ADD CONSTRAINT "lead_inscricoes_campanha_tenantId_fkey"
+          FOREIGN KEY ("tenantId") REFERENCES "tenants"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'lead_inscricoes_campanha_leadId_fkey'
+      ) THEN
+        ALTER TABLE "lead_inscricoes_campanha"
+          ADD CONSTRAINT "lead_inscricoes_campanha_leadId_fkey"
+          FOREIGN KEY ("leadId") REFERENCES "leads"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
   `);
 }
 

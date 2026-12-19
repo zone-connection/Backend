@@ -1,4 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { nextUserCodigo } from '../common/utils/user-codigo';
+import { nextConstrutoraCodigo } from '../common/utils/construtora-codigo';
 import {
   AgendamentoAlvo,
   AgendamentoEscopo,
@@ -379,13 +381,8 @@ export class TenantDemoDataService {
       tenantId,
       userIdByKey,
     );
-    const parceiros = await this.seedCorretoresParceiros(
-      tenantId,
-      tenant.slug,
-      userIdByKey,
-    );
-    counts.corretoresParceiros = parceiros.corretores;
-    counts.parcerias = parceiros.parcerias;
+    counts.corretoresParceiros = 0;
+    counts.parcerias = 0;
     counts.presencas = await this.seedPresencas(tenantId, userIdByKey);
     counts.tarefas = await this.seedTarefas(tenantId, {
       leadIdByKey,
@@ -707,6 +704,7 @@ export class TenantDemoDataService {
           role: def.role,
           status: def.status,
           creci: def.creci ?? null,
+          codigo: await nextUserCodigo(this.prisma, tenantId),
           ...(def.creciStatus ? { creciStatus: def.creciStatus } : {}),
           cor: def.cor,
         },
@@ -2201,6 +2199,7 @@ export class TenantDemoDataService {
         data: {
           tenantId,
           nome: def.nome,
+          codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
           cor: def.cor,
           contato: def.contato,
           endereco: def.endereco,

@@ -191,6 +191,11 @@ export class ArquivosService {
           where: { id: entityId, tenantId },
           select: { id: true, cliente: true, corretorId: true },
         });
+      case ArquivoVinculoTipo.rh_candidato:
+        return this.prisma.rhCandidato.findFirst({
+          where: { id: entityId, tenantId },
+          select: { id: true, nome: true },
+        });
       default:
         return null;
     }
@@ -316,6 +321,30 @@ export class ArquivosService {
     return updated;
   }
 
+  private async garantirTagConjuge(tenantId: string, userId: string) {
+    const slug = 'conjuge';
+    const existing = await this.prisma.documentoTag.findFirst({
+      where: { tenantId, slug },
+    });
+    if (existing) {
+      if (!existing.active) {
+        return this.prisma.documentoTag.update({
+          where: { id: existing.id },
+          data: { active: true },
+        });
+      }
+      return existing;
+    }
+    return this.prisma.documentoTag.create({
+      data: {
+        tenantId,
+        nome: 'Cônjuge',
+        slug,
+        createdById: userId,
+      },
+    });
+  }
+
   serialize(row: {
     id: string;
     nomeExibicao: string;
@@ -427,6 +456,7 @@ export class ArquivosService {
     nomeExibicao: string;
     categoria: ArquivoCategoria;
     tagIds: string[];
+    titular?: 'proponente' | 'conjuge';
     extraVinculos?: { entityType: ArquivoVinculoTipo; entityId: string }[];
   }) {
     const { user, file } = params;
@@ -452,13 +482,9 @@ export class ArquivosService {
       );
     }
     const tagIds = [...new Set(params.tagIds.filter(Boolean))];
-    if (
-      tagIds.length === 0 &&
-      params.entityType !== ArquivoVinculoTipo.processo &&
-      params.entityType !== ArquivoVinculoTipo.financeiro_titulo &&
-      params.entityType !== ArquivoVinculoTipo.financeiro_comissao
-    ) {
-      throw new BadRequestException('Selecione pelo menos uma tag.');
+    if (params.titular === 'conjuge') {
+      const conjuge = await this.garantirTagConjuge(tenantId, user.id);
+      if (!tagIds.includes(conjuge.id)) tagIds.push(conjuge.id);
     }
     const tags =
       tagIds.length === 0
@@ -608,7 +634,15 @@ export class ArquivosService {
     if (dto.tagIds) {
       const tagIds = [...new Set(dto.tagIds)];
       if (tagIds.length === 0) {
-        throw new BadRequestException('Selecione pelo menos uma tag.');
+        await this.prisma.arquivoDocumentoTag.deleteMany({
+          where: { arquivoId: id },
+        });
+        return this.serialize(
+          await this.prisma.arquivoDocumento.findFirstOrThrow({
+            where: { id },
+            include: arquivoInclude,
+          }),
+        );
       }
       const tags = await this.prisma.documentoTag.findMany({
         where: { tenantId, id: { in: tagIds } },
@@ -799,6 +833,8 @@ export class ArquivosService {
       email: string;
       ids?: string[];
       all?: boolean;
+      subject?: string;
+      text?: string;
     },
   ) {
     if (!this.canBulk(user)) {
@@ -825,6 +861,10 @@ export class ArquivosService {
       total += content.length;
       files.push({ filename: sanitizeFilename(row.nomeExibicao), content });
     }
+    const subject = dto.subject?.trim() || `Documentos — ${label}`;
+    const text =
+      dto.text?.trim() ||
+      `Seguem os documentos de ${label} enviados pelo Zone Connection.`;
     let method: 'anexos' | 'zip' | 'link' = 'anexos';
     const publicBase =
       this.config.get<string>('CRM_PUBLIC_URL')?.trim() ||
@@ -834,8 +874,8 @@ export class ArquivosService {
       if (total <= ANEXO_EMAIL_MAX_BYTES && files.length <= 8) {
         await this.mailer.sendText({
           to: dto.email,
-          subject: `Documentos — ${label}`,
-          text: `Seguem os documentos de ${label} enviados pelo Zone Connection.`,
+          subject,
+          text,
           attachments: files.map((f) => ({
             filename: f.filename,
             content: f.content,
@@ -847,8 +887,8 @@ export class ArquivosService {
         const zipBuf = await this.buildZipBuffer(files);
         await this.mailer.sendText({
           to: dto.email,
-          subject: `Documentos — ${label}`,
-          text: `Segue um arquivo ZIP com os documentos de ${label}.`,
+          subject,
+          text: `${text}\n\nOs documentos seguem no arquivo ZIP em anexo.`,
           attachments: [
             {
               filename: `Documentos_${label.replace(/\s+/g, '_')}.zip`,
@@ -879,8 +919,8 @@ export class ArquivosService {
         const url = `${publicBase.replace(/\/$/, '')}/api/arquivos/share/${raw}`;
         await this.mailer.sendText({
           to: dto.email,
-          subject: `Documentos — ${label}`,
-          text: `Acesse os documentos de ${label} neste link (válido por ${hours}h):\n${url}`,
+          subject,
+          text: `${text}\n\nOs documentos estão neste link, válido por ${hours}h:\n${url}`,
         });
         await this.log({
           tenantId,

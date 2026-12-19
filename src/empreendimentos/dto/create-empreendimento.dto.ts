@@ -73,6 +73,12 @@ export class CreateEmpreendimentoDto {
 
   @IsOptional()
   @Transform(emptyToNull)
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsUUID('4')
+  categoriaSiteId?: string | null;
+
+  @IsOptional()
+  @Transform(emptyToNull)
   @IsString()
   @MaxLength(80)
   status?: string | null;
@@ -117,6 +123,18 @@ export class CreateEmpreendimentoDto {
   @IsInt()
   @Min(0)
   valorReferencia?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  iptu?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  valorCondominio?: number;
 
   @IsOptional()
   @Type(() => Number)

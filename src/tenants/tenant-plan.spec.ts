@@ -42,12 +42,12 @@ describe('módulos de operação no plano', () => {
     assert.equal(next.comercial, true);
   });
 
-  it('não aplica ocultar Clientes do menu no tenant (é preferência por usuário)', () => {
+  it('preserva ocultar Clientes para os usuários, sem afetar o admin', () => {
     const next = normalizeModulesForPlano(TenantPlano.ouro, {
       hideClientesNav: true,
       captacao: true,
     });
-    assert.equal(next.hideClientesNav, undefined);
+    assert.equal(next.hideClientesNav, true);
     assert.equal(next.captacao, true);
   });
 
@@ -72,6 +72,22 @@ describe('módulos de operação no plano', () => {
       fichaAnaliseGuiada: true,
     });
     assert.equal(on.fichaAnaliseGuiada, true);
+  });
+
+  it('deixa a base de leads frios desligada até o admin ativar', () => {
+    const off = normalizeModulesForPlano(TenantPlano.ouro, {});
+    assert.equal(off.leadsFrios, undefined);
+    const on = normalizeModulesForPlano(TenantPlano.ouro, { leadsFrios: true });
+    assert.equal(on.leadsFrios, true);
+  });
+
+  it('preserva a venda direta no funil e deixa desligada se não foi escolhida', () => {
+    const off = normalizeModulesForPlano(TenantPlano.ouro, {});
+    assert.equal(off.vendaDiretaFunil, undefined);
+    const on = normalizeModulesForPlano(TenantPlano.ouro, {
+      vendaDiretaFunil: true,
+    });
+    assert.equal(on.vendaDiretaFunil, true);
   });
 
   it('preserva corretores criam propostas ao normalizar', () => {

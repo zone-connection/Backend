@@ -16,6 +16,7 @@ import { decryptPageAccessToken, metaTokenKey } from './meta-token.crypto';
 import { LeadNotifyService } from '../lead-notify/lead-notify.service';
 import { FunisService } from '../funis/funis.service';
 import { LeadFilaService } from '../leads/lead-fila.service';
+import { RhMetaIntakeService } from '../rh/rh-meta-intake.service';
 import {
   emptyMappedMetaLead,
   mapMetaLeadFields,
@@ -51,6 +52,7 @@ export class MetaService {
     private readonly leadNotify: LeadNotifyService,
     private readonly funis: FunisService,
     private readonly fila: LeadFilaService,
+    private readonly rhIntake: RhMetaIntakeService,
   ) {}
 
   verifyChallenge(mode?: string, token?: string, challenge?: string) {
@@ -230,6 +232,7 @@ export class MetaService {
       where: { leadgenId },
       select: { leadId: true },
     });
+    const existingRh = await this.rhIntake.candidatoIdByLeadgen(leadgenId);
 
     const event: LeadgenEvent = {
       leadgenId,
@@ -260,6 +263,7 @@ export class MetaService {
       await this.syncLeadOrigemCampanha(existingLink.leadId, known);
       return 'skipped';
     }
+    if (existingRh) return 'skipped';
 
     this.logger.log(
       `Importando lead da Graph leadgen_id=${leadgenId} tenantId=${connection.tenantId} campos=${metaFieldKeys(fields)} telefone=${mapped.telefone ?? 'vazio'} email=${mapped.email ?? 'vazio'}`,
@@ -269,35 +273,38 @@ export class MetaService {
       await this.loadAttribution(connection.pageAccessToken, event),
       formName,
     );
-    const { lead, created, keptLost } = await this.findOrCreateLead(
+    if (await this.rhIntake.isRhForm(connection.tenantId, event.formId)) {
+      const outcome = await this.rhIntake.settle({
+        tenantId: connection.tenantId,
+        pageId: connection.pageId,
+        leadgenId,
+        mapped,
+        fields,
+        attribution: {
+          campaignId: attribution?.campaignId ?? null,
+          campaignName: attribution?.campaignName ?? null,
+          formId: event.formId,
+          formName: attribution?.formName ?? formName ?? null,
+        },
+      });
+      this.logger.log(
+        `Candidato importado leadgen_id=${leadgenId} candidatoId=${outcome.candidatoId} tenantId=${connection.tenantId} reengajado=${outcome.reengaged}`,
+      );
+      return outcome.created ? 'created' : 'skipped';
+    }
+    const outcome = await this.settleCampaignLead({
       mapped,
       event,
       metaLead,
-      connection.tenantId,
+      tenantId: connection.tenantId,
       attribution,
-    );
-    if (keptLost) {
-      this.logger.log(
-        `Lead perdido não reaberto crmLeadId=${lead.id} tenantId=${connection.tenantId} leadgen_id=${leadgenId}`,
-      );
-      return 'skipped';
-    }
-
-    await this.upsertMetaLink(
-      lead.id,
-      leadgenId,
-      connection.pageId,
-      event,
-      attribution,
-    );
-
+      pageId: connection.pageId,
+      dummy: false,
+    });
     this.logger.log(
-      `Lead importado leadgen_id=${leadgenId} crmLeadId=${lead.id} tenantId=${connection.tenantId}`,
+      `Lead importado leadgen_id=${leadgenId} crmLeadId=${outcome.leadId} tenantId=${connection.tenantId} reengajado=${outcome.reengaged}`,
     );
-    if (created) {
-      this.queueLeadNotify(connection.tenantId, lead);
-    }
-    return 'created';
+    return outcome.created ? 'created' : 'skipped';
   }
 
   /**
@@ -384,10 +391,17 @@ export class MetaService {
           where: { leadgenId: event.leadgenId },
           select: { leadId: true },
         });
+        const existingRh = existing
+          ? null
+          : await this.rhIntake.candidatoIdByLeadgen(event.leadgenId);
         this.logger.log(
-          `Lead duplicado (idempotência) leadgen_id=${event.leadgenId} leadId=${existing?.leadId ?? 'n/a'}`,
+          `Lead duplicado (idempotência) leadgen_id=${event.leadgenId} leadId=${existing?.leadId ?? existingRh ?? 'n/a'}`,
         );
-        return { ok: true, duplicate: true, leadId: existing?.leadId };
+        return {
+          ok: true,
+          duplicate: true,
+          leadId: existing?.leadId ?? existingRh,
+        };
       }
       throw error;
     }
@@ -402,6 +416,15 @@ export class MetaService {
           `Lead duplicado (LeadMetaLink) leadgen_id=${event.leadgenId} leadId=${existingLink.leadId}`,
         );
         return { ok: true, duplicate: true, leadId: existingLink.leadId };
+      }
+      const existingRh = await this.rhIntake.candidatoIdByLeadgen(
+        event.leadgenId,
+      );
+      if (existingRh) {
+        this.logger.log(
+          `Candidato duplicado (RhCandidatoMetaLink) leadgen_id=${event.leadgenId} candidatoId=${existingRh}`,
+        );
+        return { ok: true, duplicate: true, leadId: existingRh };
       }
 
       const dummy = this.isDummyEvent(event);
@@ -423,10 +446,6 @@ export class MetaService {
           })
         : mapMetaLeadFields(metaLead.field_data ?? []);
 
-      this.logger.log(
-        `Criando lead no CRM leadgen_id=${event.leadgenId} tenantId=${connection.tenantId} campos=${metaFieldKeys(metaLead.field_data ?? [])} telefone=${mapped.telefone ?? 'vazio'} email=${mapped.email ?? 'vazio'}`,
-      );
-
       const attribution = dummy
         ? null
         : this.withFormName(
@@ -437,39 +456,54 @@ export class MetaService {
             }),
             null,
           );
-      const { lead, created, keptLost } = await this.findOrCreateLead(
-        mapped,
-        event,
-        metaLead,
-        connection.tenantId,
-        attribution,
-      );
-      if (keptLost) {
+      const formId = event.formId ?? metaLead.form_id ?? null;
+      if (!dummy && (await this.rhIntake.isRhForm(connection.tenantId, formId))) {
+        const outcome = await this.rhIntake.settle({
+          tenantId: connection.tenantId,
+          pageId: event.pageId,
+          leadgenId: event.leadgenId,
+          mapped,
+          fields: metaLead.field_data ?? [],
+          attribution: {
+            campaignId: attribution?.campaignId ?? event.campaignId ?? null,
+            campaignName: attribution?.campaignName ?? null,
+            formId,
+            formName: attribution?.formName ?? null,
+          },
+        });
         this.logger.log(
-          `Lead perdido não reaberto crmLeadId=${lead.id} tenantId=${connection.tenantId} leadgen_id=${event.leadgenId}`,
+          `Candidato de campanha leadgen_id=${event.leadgenId} candidatoId=${outcome.candidatoId} tenantId=${connection.tenantId} criado=${outcome.created} reengajado=${outcome.reengaged}`,
         );
-        return { ok: true, duplicate: true };
+        return {
+          ok: true,
+          leadId: outcome.candidatoId,
+          duplicate: outcome.duplicate,
+        };
       }
-
-      await this.upsertMetaLink(
-        lead.id,
-        event.leadgenId,
-        event.pageId,
-        {
+      this.logger.log(
+        `Criando lead no CRM leadgen_id=${event.leadgenId} tenantId=${connection.tenantId} campos=${metaFieldKeys(metaLead.field_data ?? [])} telefone=${mapped.telefone ?? 'vazio'} email=${mapped.email ?? 'vazio'}`,
+      );
+      const outcome = await this.settleCampaignLead({
+        mapped,
+        event: {
           ...event,
-          formId: event.formId ?? metaLead.form_id ?? null,
+          formId,
           adId: event.adId ?? metaLead.ad_id ?? null,
         },
+        metaLead,
+        tenantId: connection.tenantId,
         attribution,
-      );
-
+        pageId: event.pageId,
+        dummy,
+      });
       this.logger.log(
-        `Lead criado leadgen_id=${event.leadgenId} crmLeadId=${lead.id} tenantId=${connection.tenantId}`,
+        `Lead de campanha leadgen_id=${event.leadgenId} crmLeadId=${outcome.leadId} tenantId=${connection.tenantId} criado=${outcome.created} reengajado=${outcome.reengaged}`,
       );
-      if (created && !dummy) {
-        this.queueLeadNotify(connection.tenantId, lead);
-      }
-      return { ok: true, leadId: lead.id };
+      return {
+        ok: true,
+        leadId: outcome.leadId,
+        duplicate: outcome.duplicate,
+      };
     } catch (error) {
       // Libera a chave para a Meta reenviar o evento após falha (Graph API, etc.).
       await this.prisma.metaWebhookDelivery
@@ -581,6 +615,137 @@ export class MetaService {
     });
   }
 
+  private campanhaNome(attribution?: MetaAdAttribution | null) {
+    return (
+      attribution?.campaignName?.trim() ||
+      attribution?.formName?.trim() ||
+      'Campanha'
+    ).slice(0, 160);
+  }
+
+  private async settleCampaignLead(params: {
+    mapped: MappedMetaLead;
+    event: LeadgenEvent;
+    metaLead: MetaLeadPayload;
+    tenantId: string;
+    attribution?: MetaAdAttribution | null;
+    pageId: string;
+    dummy: boolean;
+  }) {
+    const { lead, created } = await this.findOrCreateLead(
+      params.mapped,
+      params.event,
+      params.metaLead,
+      params.tenantId,
+      params.attribution,
+    );
+    const campanha = this.campanhaNome(params.attribution);
+    const recorded = await this.recordInscricao({
+      tenantId: params.tenantId,
+      leadId: lead.id,
+      leadgenId: params.event.leadgenId,
+      campanha,
+    });
+    if (!recorded) {
+      return {
+        leadId: lead.id,
+        created: false,
+        reengaged: false,
+        duplicate: true,
+      };
+    }
+
+    const jaTemVinculo = Boolean(lead.metaLink);
+    if (!jaTemVinculo) {
+      await this.upsertMetaLink(
+        lead.id,
+        params.event.leadgenId,
+        params.pageId,
+        params.event,
+        params.attribution ?? null,
+      );
+    }
+
+    if (created) {
+      if (!params.dummy) this.queueLeadNotify(params.tenantId, lead);
+      return {
+        leadId: lead.id,
+        created: true,
+        reengaged: false,
+        duplicate: false,
+      };
+    }
+
+    if (!params.dummy) {
+      const corretorId = await this.corretorDoReengajamento(lead);
+      if (corretorId) {
+        await this.leadNotify.notifyReengajamento({
+          tenantId: params.tenantId,
+          userId: corretorId,
+          leadId: lead.id,
+          nome: lead.nome,
+          campanha,
+          perdido: Boolean(lead.perdidoAt),
+        });
+      } else {
+        this.logger.log(
+          `Reengajamento sem corretor crmLeadId=${lead.id} leadgen_id=${params.event.leadgenId}`,
+        );
+      }
+    }
+
+    return {
+      leadId: lead.id,
+      created: false,
+      reengaged: true,
+      duplicate: false,
+    };
+  }
+
+  private async recordInscricao(params: {
+    tenantId: string;
+    leadId: string;
+    leadgenId: string;
+    campanha: string;
+  }) {
+    try {
+      await this.prisma.leadInscricaoCampanha.create({
+        data: {
+          tenantId: params.tenantId,
+          leadId: params.leadId,
+          leadgenId: params.leadgenId,
+          campanha: params.campanha,
+          origem: 'Meta',
+        },
+      });
+      return true;
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  /** Ativo: corretor atual. Perdido: o que ficou no lead ou o último do histórico. */
+  private async corretorDoReengajamento(lead: {
+    id: string;
+    corretorId: string | null;
+    perdidoAt: Date | null;
+  }) {
+    if (!lead.perdidoAt) return lead.corretorId;
+    if (lead.corretorId) return lead.corretorId;
+    const ultimo = await this.prisma.leadReatribuicao.findFirst({
+      where: { leadId: lead.id, toCorretorId: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      select: { toCorretorId: true },
+    });
+    return ultimo?.toCorretorId ?? null;
+  }
+
   private async findOrCreateLead(
     mapped: MappedMetaLead,
     event: LeadgenEvent,
@@ -588,21 +753,13 @@ export class MetaService {
     tenantId: string,
     attribution?: MetaAdAttribution | null,
   ) {
-    const archived = await this.findArchivedLead(mapped, tenantId);
-    if (archived) {
+    const existente = await this.findExistingLead(mapped, tenantId);
+    if (existente) {
+      await this.preencherTipoRenda(existente.id, mapped.tipoRenda);
       this.logger.log(
-        `Lead perdido permanece fora do funil crmLeadId=${archived.id} tenantId=${tenantId} leadgen_id=${event.leadgenId}`,
+        `Lead reengajado crmLeadId=${existente.id} tenantId=${tenantId} leadgen_id=${event.leadgenId} perdido=${Boolean(existente.perdidoAt)}`,
       );
-      return { lead: archived, created: false, keptLost: true };
-    }
-
-    const reusable = await this.findReusableLead(mapped, tenantId);
-    if (reusable) {
-      await this.mergeTags(reusable.id, reusable.tags, mapped.extraTags);
-      this.logger.log(
-        `Lead reutilizado crmLeadId=${reusable.id} tenantId=${tenantId} leadgen_id=${event.leadgenId}`,
-      );
-      return { lead: reusable, created: false };
+      return { lead: existente, created: false };
     }
 
     const canal = metaLeadCanal(event.platform, metaLead.platform);
@@ -676,25 +833,92 @@ export class MetaService {
       leadId: lead.id,
       origem,
     });
-    return { lead, created: true, keptLost: false };
+    return {
+      lead: {
+        ...lead,
+        metaLink: null,
+        perdidoAt: null,
+        corretorId: lead.corretorId ?? null,
+      },
+      created: true,
+    };
   }
 
-  /** Lead já marcado como perda não volta para Novo lead. */
-  private async findArchivedLead(mapped: MappedMetaLead, tenantId: string) {
+  /** Só preenche quando o lead ainda está sem tipo de renda. */
+  private async preencherTipoRenda(leadId: string, tipoRenda: string | null) {
+    const valor = tipoRenda?.trim();
+    if (!valor) return;
+    const atual = await this.prisma.lead.findUnique({
+      where: { id: leadId },
+      select: { tipoRenda: true },
+    });
+    if (!atual || atual.tipoRenda?.trim()) return;
+    await this.prisma.lead.update({
+      where: { id: leadId },
+      data: { tipoRenda: valor.slice(0, 60) },
+    });
+  }
+
+  /**
+   * CPF, depois telefone, depois e-mail.
+   * Se houver mais de um, fica o mais recente que tenha corretor.
+   */
+  private async findExistingLead(mapped: MappedMetaLead, tenantId: string) {
+    const select = {
+      id: true,
+      nome: true,
+      telefone: true,
+      origem: true,
+      cidade: true,
+      corretorId: true,
+      perdidoAt: true,
+      tags: true,
+      createdAt: true,
+      metaLink: { select: { id: true } },
+    } as const;
+
+    const escolher = <T extends { corretorId: string | null; createdAt: Date }>(
+      rows: T[],
+    ) => {
+      if (rows.length === 0) return null;
+      const comCorretor = rows.filter((row) => row.corretorId);
+      const pool = comCorretor.length > 0 ? comCorretor : rows;
+      return [...pool].sort(
+        (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+      )[0];
+    };
+
+    if (mapped.cpf) {
+      const digits = mapped.cpf.replace(/\D/g, '');
+      const rows = await this.prisma.lead.findMany({
+        where: {
+          tenantId,
+          OR: [{ cpf: mapped.cpf }, { cpf: digits }],
+        },
+        select,
+      });
+      const escolhido = escolher(rows);
+      if (escolhido) return escolhido;
+    }
+
     if (mapped.telefone) {
-      const byPhone = await this.prisma.lead.findFirst({
-        where: { tenantId, telefone: mapped.telefone, perdidoAt: { not: null } },
-        orderBy: { perdidoAt: 'desc' },
+      const rows = await this.prisma.lead.findMany({
+        where: { tenantId, telefone: mapped.telefone },
+        select,
       });
-      if (byPhone) return byPhone;
+      const escolhido = escolher(rows);
+      if (escolhido) return escolhido;
     }
+
     if (mapped.email && !mapped.email.endsWith('@facebook.meta.local')) {
-      const byEmail = await this.prisma.lead.findFirst({
-        where: { tenantId, email: mapped.email, perdidoAt: { not: null } },
-        orderBy: { perdidoAt: 'desc' },
+      const rows = await this.prisma.lead.findMany({
+        where: { tenantId, email: mapped.email },
+        select,
       });
-      if (byEmail) return byEmail;
+      const escolhido = escolher(rows);
+      if (escolhido) return escolhido;
     }
+
     return null;
   }
 
@@ -712,48 +936,6 @@ export class MetaService {
       select: { id: true },
     });
     return partial?.id ?? null;
-  }
-
-  /** Reusa lead existente sem vínculo Meta (evita conflito no leadId unique). */
-  private async findReusableLead(
-    mapped: MappedMetaLead,
-    tenantId: string,
-  ) {
-    if (mapped.telefone) {
-      const byPhone = await this.prisma.lead.findFirst({
-        where: { tenantId, telefone: mapped.telefone, perdidoAt: null },
-        include: { metaLink: true },
-      });
-      if (byPhone && !byPhone.metaLink) return byPhone;
-    }
-
-    if (mapped.email && !mapped.email.endsWith('@facebook.meta.local')) {
-      const byEmail = await this.prisma.lead.findFirst({
-        where: { tenantId, email: mapped.email, perdidoAt: null },
-        include: { metaLink: true },
-      });
-      if (byEmail && !byEmail.metaLink) return byEmail;
-    }
-
-    return null;
-  }
-
-  private async mergeTags(
-    leadId: string,
-    current: string[],
-    extra: string[],
-  ) {
-    const next = new Set([
-      ...current,
-      'Facebook',
-      'Lead Ads',
-      ...extra,
-    ]);
-    if (next.size === current.length) return;
-    await this.prisma.lead.update({
-      where: { id: leadId },
-      data: { tags: [...next] },
-    });
   }
 
   private isDummyEvent(event: LeadgenEvent) {

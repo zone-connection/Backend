@@ -16,6 +16,7 @@ import { CreatePropostaDto } from "./dto/create-proposta.dto";
 import { UpdatePropostaDto } from "./dto/update-proposta.dto";
 import { QueryPropostaDto } from "./dto/query-proposta.dto";
 import { QueryPropostasVinculadasDto } from "./dto/query-propostas-vinculadas.dto";
+import { PropostaHistoricoService } from "./proposta-historico.service";
 
 const userMini = { select: { id: true, name: true } } as const;
 
@@ -62,6 +63,12 @@ const propostaSelect = {
   autorId: true,
   valor: true,
   entrada: true,
+  sinais: true,
+  sinaisDatas: true,
+  sinaisNomes: true,
+  intercaladasDatas: true,
+  preChavesDatas: true,
+  posChavesDatas: true,
   apartado: true,
   preChaves: true,
   posChaves: true,
@@ -72,6 +79,15 @@ const propostaSelect = {
   parcelaCaixa: true,
   financiamento: true,
   desconto: true,
+  itbi: true,
+  itbiGratis: true,
+  registro: true,
+  registroGratis: true,
+  tac: true,
+  incc: true,
+  evolucaoParcelas: true,
+  evolucaoInicial: true,
+  evolucaoFinal: true,
   status: true,
   validade: true,
   enviadaEm: true,
@@ -189,6 +205,7 @@ export class PropostasService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly teamScope: TeamScopeService,
+    private readonly historico: PropostaHistoricoService,
   ) {}
 
   async list(query: QueryPropostaDto, requester: AuthenticatedUser) {
@@ -369,6 +386,15 @@ export class PropostasService {
       corretorId = individual ? requester.id : corretorId || lead.corretorId;
       construtoraId = construtoraId || lead.construtoraId;
       empreendimentoId = empreendimentoId || lead.empreendimentoId;
+      if (!construtoraId || !empreendimentoId) {
+        const doc = await this.prisma.documentacao.findFirst({
+          where: { tenantId, leadId: dto.leadId },
+          orderBy: { updatedAt: "desc" },
+          select: { construtoraId: true, empreendimentoId: true },
+        });
+        construtoraId = construtoraId || doc?.construtoraId || null;
+        empreendimentoId = empreendimentoId || doc?.empreendimentoId || null;
+      }
     }
 
     if (corretorId) {
@@ -384,7 +410,7 @@ export class PropostasService {
     const status = dto.status ?? PropostaStatus.rascunho;
     const codigo = await this.nextCodigo(tenantId);
 
-    return this.prisma.proposta.create({
+    const criada = await this.prisma.proposta.create({
       data: {
         tenantId,
         codigo,
@@ -399,6 +425,12 @@ export class PropostasService {
         autorId: requester.id,
         valor: dto.valor,
         entrada: dto.entrada ?? null,
+        sinais: dto.sinais ?? [],
+        sinaisDatas: dto.sinaisDatas ?? [],
+        sinaisNomes: dto.sinaisNomes ?? [],
+        intercaladasDatas: dto.intercaladasDatas ?? [],
+        preChavesDatas: dto.preChavesDatas ?? [],
+        posChavesDatas: dto.posChavesDatas ?? [],
         apartado: dto.apartado ?? null,
         preChaves: dto.preChaves ?? [],
         posChaves: dto.posChaves ?? [],
@@ -409,6 +441,15 @@ export class PropostasService {
         parcelaCaixa: dto.parcelaCaixa ?? null,
         financiamento: dto.financiamento ?? null,
         desconto: dto.desconto ?? null,
+        itbi: dto.itbi ?? null,
+        itbiGratis: dto.itbiGratis ?? false,
+        registro: dto.registro ?? null,
+        registroGratis: dto.registroGratis ?? false,
+        tac: dto.tac ?? null,
+        incc: dto.incc ?? null,
+        evolucaoParcelas: dto.evolucaoParcelas ?? null,
+        evolucaoInicial: dto.evolucaoInicial ?? null,
+        evolucaoFinal: dto.evolucaoFinal ?? null,
         status,
         validade: parseOptionalDate(dto.validade) ?? null,
         enviadaEm:
@@ -421,6 +462,9 @@ export class PropostasService {
       },
       select: propostaSelect,
     });
+    await this.garantirVinculo(tenantId, criada.id, empreendimentoId, requester);
+    await this.registrarStatus(tenantId, criada.id, status, requester);
+    return criada;
   }
 
   async update(
@@ -454,6 +498,15 @@ export class PropostasService {
     if (dto.unidade !== undefined) data.unidade = dto.unidade?.trim() || null;
     if (dto.valor !== undefined) data.valor = dto.valor;
     if (dto.entrada !== undefined) data.entrada = dto.entrada;
+    if (dto.sinais !== undefined) data.sinais = dto.sinais;
+    if (dto.sinaisDatas !== undefined) data.sinaisDatas = dto.sinaisDatas;
+    if (dto.sinaisNomes !== undefined) data.sinaisNomes = dto.sinaisNomes;
+    if (dto.intercaladasDatas !== undefined)
+      data.intercaladasDatas = dto.intercaladasDatas;
+    if (dto.preChavesDatas !== undefined)
+      data.preChavesDatas = dto.preChavesDatas;
+    if (dto.posChavesDatas !== undefined)
+      data.posChavesDatas = dto.posChavesDatas;
     if (dto.apartado !== undefined) data.apartado = dto.apartado;
     if (dto.preChaves !== undefined) data.preChaves = dto.preChaves;
     if (dto.posChaves !== undefined) data.posChaves = dto.posChaves;
@@ -464,6 +517,19 @@ export class PropostasService {
     if (dto.parcelaCaixa !== undefined) data.parcelaCaixa = dto.parcelaCaixa;
     if (dto.financiamento !== undefined) data.financiamento = dto.financiamento;
     if (dto.desconto !== undefined) data.desconto = dto.desconto;
+    if (dto.itbiGratis !== undefined) data.itbiGratis = dto.itbiGratis;
+    if (dto.itbi !== undefined) data.itbi = dto.itbi;
+    if (dto.registroGratis !== undefined) data.registroGratis = dto.registroGratis;
+    if (dto.registro !== undefined) data.registro = dto.registro;
+    if (dto.tac !== undefined) data.tac = dto.tac;
+    if (dto.incc !== undefined) data.incc = dto.incc;
+    if (dto.evolucaoParcelas !== undefined) {
+      data.evolucaoParcelas = dto.evolucaoParcelas;
+    }
+    if (dto.evolucaoInicial !== undefined) {
+      data.evolucaoInicial = dto.evolucaoInicial;
+    }
+    if (dto.evolucaoFinal !== undefined) data.evolucaoFinal = dto.evolucaoFinal;
     if (dto.observacao !== undefined) {
       data.observacao = dto.observacao?.trim() || null;
     }
@@ -542,10 +608,65 @@ export class PropostasService {
       }
     }
 
-    return this.prisma.proposta.update({
+    const salva = await this.prisma.proposta.update({
       where: { id },
       data,
       select: propostaSelect,
+    });
+    if (dto.empreendimentoId) {
+      await this.garantirVinculo(tenantId, id, dto.empreendimentoId, requester);
+    }
+    if (dto.status !== undefined && dto.status !== existing.status) {
+      await this.registrarStatus(tenantId, id, dto.status, requester);
+    }
+    return salva;
+  }
+
+  private async garantirVinculo(
+    tenantId: string,
+    propostaId: string,
+    empreendimentoId: string | null,
+    requester: AuthenticatedUser,
+  ) {
+    if (!empreendimentoId) return;
+    const imovel = await this.prisma.imovel.findFirst({
+      where: { tenantId, empreendimentoId },
+      select: { id: true, proprietarioId: true },
+    });
+    const ja = await this.prisma.propostaVinculo.findFirst({
+      where: imovel
+        ? { propostaId, imovelId: imovel.id, removidoEm: null }
+        : { propostaId, empreendimentoId, removidoEm: null },
+      select: { id: true },
+    });
+    if (ja) return;
+    await this.prisma.propostaVinculo.create({
+      data: {
+        tenantId,
+        propostaId,
+        imovelId: imovel?.id ?? null,
+        empreendimentoId: imovel ? null : empreendimentoId,
+        proprietarioId: imovel?.proprietarioId ?? null,
+        corretorId: requester.id,
+        corretorNome: requester.name?.trim() || "Corretor",
+      },
+    });
+  }
+
+  private registrarStatus(
+    tenantId: string,
+    propostaId: string,
+    status: PropostaStatus,
+    requester: AuthenticatedUser,
+  ) {
+    return this.historico.append({
+      tenantId,
+      propostaId,
+      tipo: "status",
+      payload: { status },
+      atorTipo: "corretor",
+      atorId: requester.id,
+      atorNome: requester.name ?? null,
     });
   }
 

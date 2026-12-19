@@ -11,8 +11,10 @@ import { ROLES_KEY } from '../decorators/roles.decorator';
 import { AuthenticatedUser } from '../types/authenticated-user';
 import {
   hasAnyUserModule,
+  hasModuleVerb,
+  canImportVendasPlanilha,
   hasUserModule,
-  isSensitiveApiWrite,
+  httpPermissionVerb,
   modulesForApiPath,
 } from '../utils/user-permissions';
 import { operationModuleForApiPath, isTenantOperationEnabled } from '../../tenants/tenant-operation.util';
@@ -71,28 +73,49 @@ export class RolesGuard implements CanActivate {
       }
     }
 
+    const path = rawPath.replace(/^\/+/, '').toLowerCase().replace(/^api\//, '');
+    if (path.startsWith('documentacao/importar-vendas')) {
+      if (canImportVendasPlanilha(user.role, user.permissions)) {
+        return true;
+      }
+      throw new ForbiddenException(
+        'Você não tem permissão para importar a planilha de vendas.',
+      );
+    }
+
     const userRole = String(user.role);
     const allowed = requiredRoles.some((role) => String(role) === userRole);
-    if (allowed) {
-      return true;
+    const modules = modulesForApiPath(rawPath, request.method);
+    const moduleOk = hasAnyUserModule(user.role, user.permissions, modules);
+    if (!allowed && !moduleOk) {
+      throw new ForbiddenException(
+        'Você não tem permissão para acessar este recurso.',
+      );
     }
 
-    const moduleOk = hasAnyUserModule(
-      user.role,
-      user.permissions,
-      modulesForApiPath(rawPath),
-    );
-    // Assistente: o admin libera módulos — permite escrita nas rotas liberadas.
-    if (
-      moduleOk &&
-      (user.role === Role.assistente ||
-        !isSensitiveApiWrite(rawPath, request.method))
-    ) {
-      return true;
+    const verb = httpPermissionVerb(request.method);
+    if (verb && modules.length > 0) {
+      const explicitDeny = modules.every(
+        (moduleKey) =>
+          user.permissions?.actions?.[`${moduleKey}.${verb}`] === false,
+      );
+      if (explicitDeny) {
+        throw new ForbiddenException(
+          'Você não tem permissão para esta ação.',
+        );
+      }
+      if (!allowed) {
+        const actionOk = modules.some((moduleKey) =>
+          hasModuleVerb(user.role, user.permissions, moduleKey, verb),
+        );
+        if (!actionOk) {
+          throw new ForbiddenException(
+            'Você não tem permissão para esta ação.',
+          );
+        }
+      }
     }
 
-    throw new ForbiddenException(
-      'Você não tem permissão para acessar este recurso.',
-    );
+    return true;
   }
 }

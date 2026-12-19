@@ -31,3 +31,21 @@ PIX: 04.252.011/0001-10
   assert.equal(result.values.empreendimento, 'Palacio das Flores');
   assert.equal(result.values.unidade, '1101');
 });
+
+test('mantém letras do RG novo e o número clássico', () => {
+  const novo = extractIntermediacaoFields(`
+CONTRATANTE
+Nome: Ana Lima
+RG: MG1234567 SDS/PE
+CPF: 529.982.247-25
+`);
+  assert.equal(novo.values.contratanteRg, 'MG1234567');
+
+  const classico = extractIntermediacaoFields(`
+CONTRATANTE
+Nome: Ana Lima
+RG: nº 12.345.678-9 SDS-PE
+CPF: 529.982.247-25
+`);
+  assert.equal(classico.values.contratanteRg, '12.345.678-9');
+});
