@@ -1,6 +1,10 @@
+import { Transform } from 'class-transformer';
 import {
+  IsArray,
   IsOptional,
   IsString,
+  IsUrl,
+  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -34,6 +38,11 @@ export class UpdateConstrutoraDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(9)
+  cep?: string | null;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(120)
   viabilizadorNome?: string | null;
 
@@ -41,4 +50,27 @@ export class UpdateConstrutoraDto {
   @IsString()
   @MaxLength(80)
   viabilizadorContato?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  cca?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsUrl(
+    { require_protocol: true, protocols: ['https'] },
+    { message: 'Informe uma URL https válida da pasta no Drive.' },
+  )
+  @MaxLength(500)
+  driveFolderUrl?: string | null;
+
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    return Array.isArray(value) ? value.map(String) : [String(value)];
+  })
+  @IsArray()
+  @IsUUID('4', { each: true, message: 'Localidade inválida.' })
+  localidadeIds?: string[];
 }
