@@ -67,6 +67,10 @@ export class ListCompaniesQueryDto {
   semRetorno?: 'true' | 'false';
 
   @IsOptional()
+  @IsIn(['true', 'false'])
+  perdidas?: 'true' | 'false';
+
+  @IsOptional()
   @IsIn(['potencial', 'nome', 'createdAt'])
   sort?: 'potencial' | 'nome' | 'createdAt';
 
@@ -107,6 +111,11 @@ export class UpsertCompanyDto {
   @IsString()
   @MaxLength(200)
   site?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  whatsapp?: string;
 
   @IsOptional()
   @IsString()

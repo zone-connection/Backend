@@ -74,7 +74,8 @@ describe('crm-comercial regras', () => {
     );
   });
 
-  it('exige próxima ação ao sair de Não contatado', async () => {
+  it('permite avançar a etapa sem próxima atividade', async () => {
+    let etapa = '';
     const prisma = {
       prospectOpportunity: {
         findUnique: async () => ({
@@ -97,13 +98,36 @@ describe('crm-comercial regras', () => {
           nome: 'Primeiro contato',
         }),
       },
-      prospectActivity: { count: async () => 0 },
+      prospectActivity: {
+        count: async () => 0,
+        findMany: async () => [],
+      },
+      prospectCompany: {
+        findUnique: async () => ({
+          id: 'co-1',
+          nome: 'Aurora',
+          contatos: [],
+          atividades: [],
+          interacoes: [],
+          objecoes: [],
+          oportunidade: null,
+        }),
+      },
+      $transaction: async (fn: (tx: unknown) => Promise<void>) => {
+        await fn({
+          prospectOpportunity: {
+            update: async ({ data }: { data: { stageId: string } }) => {
+              etapa = data.stageId;
+              return {};
+            },
+          },
+          prospectInteraction: { create: async () => ({}) },
+        });
+      },
     };
     const catalog = { ensureDefaults: async () => undefined };
     const service = new CrmComercialService(prisma as never, catalog as never);
-    await assert.rejects(
-      () => service.moveOpportunity('op-1', { stageId: 'st-2' }, user as never),
-      (err: unknown) => err instanceof BadRequestException,
-    );
+    await service.moveOpportunity('op-1', { stageId: 'st-2' }, user as never);
+    assert.equal(etapa, 'st-2');
   });
 });

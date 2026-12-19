@@ -24,7 +24,6 @@ import {
   digitsOnly,
   normalizeName,
   pageParams,
-  requiresNextAction,
 } from './crm-comercial.rules';
 
 const companyInclude = {
@@ -57,11 +56,14 @@ export class CrmComercialService {
   async resumo() {
     await this.catalog.ensureDefaults();
     const limite = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const [total, potencialAlto, semDecisor, semProxima, naoContatadas, semRetorno] =
+    const ativa = { oportunidade: { stage: { kind: { not: 'perdido' as const } } } };
+    const [total, potencialAlto, semDecisor, semProxima, naoContatadas, semRetorno, perdidas] =
       await Promise.all([
-        this.prisma.prospectCompany.count(),
-        this.prisma.prospectCompany.count({ where: { potencial: 'alto' } }),
-        this.prisma.prospectCompany.count({ where: { contatos: { none: { decisor: true } } } }),
+        this.prisma.prospectCompany.count({ where: ativa }),
+        this.prisma.prospectCompany.count({ where: { ...ativa, potencial: 'alto' } }),
+        this.prisma.prospectCompany.count({
+          where: { ...ativa, contatos: { none: { decisor: true } } },
+        }),
         this.prisma.prospectCompany.count({
           where: {
             atividades: { none: { status: 'pendente' } },
@@ -79,8 +81,11 @@ export class CrmComercialService {
             },
           },
         }),
+        this.prisma.prospectCompany.count({
+          where: { oportunidade: { stage: { kind: 'perdido' } } },
+        }),
       ]);
-    return { total, potencialAlto, semDecisor, semProxima, naoContatadas, semRetorno };
+    return { total, potencialAlto, semDecisor, semProxima, naoContatadas, semRetorno, perdidas };
   }
 
   async listCompanies(query: ListCompaniesQueryDto) {
@@ -108,6 +113,8 @@ export class CrmComercialService {
       where.contatos = { none: { decisor: true } };
     }
     const oportunidade: Prisma.ProspectOpportunityWhereInput = {};
+    if (query.perdidas === 'true') oportunidade.stage = { kind: 'perdido' };
+    else if (!query.stageId) oportunidade.stage = { kind: { not: 'perdido' } };
     if (query.stageId) oportunidade.stageId = query.stageId;
     if (query.semProxima === 'true') {
       where.atividades = { none: { status: 'pendente' } };
@@ -219,6 +226,7 @@ export class CrmComercialService {
           semProximaAcao: dto.semProximaAcao?.trim() || '',
         },
       });
+      await this.saveCompanyWhatsapp(tx, company.id, dto.whatsapp);
       await tx.prospectInteraction.create({
         data: {
           companyId: company.id,
@@ -239,10 +247,12 @@ export class CrmComercialService {
     });
     if (!current) throw new NotFoundException('Imobiliária não encontrada.');
     const payload = this.companyData(dto);
+    if (dto.site === undefined) payload.site = current.site;
     await this.assertUnique(payload.nomeNorm, payload.cidade, payload.cnpjDigits, id);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.prospectCompany.update({ where: { id }, data: payload });
+      await this.saveCompanyWhatsapp(tx, id, dto.whatsapp);
       if (current.oportunidade) {
         await tx.prospectOpportunity.update({
           where: { id: current.oportunidade.id },
@@ -367,11 +377,11 @@ export class CrmComercialService {
   async funnel() {
     await this.catalog.ensureDefaults();
     const stages = await this.prisma.prospectStage.findMany({
-      where: { ativo: true },
+      where: { ativo: true, kind: { not: 'perdido' } },
       orderBy: { ordem: 'asc' },
     });
     const opportunities = await this.prisma.prospectOpportunity.findMany({
-      where: { stage: { ativo: true } },
+      where: { stage: { ativo: true, kind: { not: 'perdido' } } },
       include: {
         stage: true,
         lossReason: true,
@@ -440,16 +450,6 @@ export class CrmComercialService {
     }
 
     const justification = (dto.semProximaAcao ?? opportunity.semProximaAcao).trim();
-    if (requiresNextAction(target.kind, target.slug)) {
-      const pending = await this.prisma.prospectActivity.count({
-        where: { companyId: opportunity.companyId, status: 'pendente' },
-      });
-      if (pending === 0 && !justification) {
-        throw new BadRequestException(
-          'Informe a próxima atividade ou uma justificativa para seguir sem ela.',
-        );
-      }
-    }
 
     if (dto.tenantId) {
       const tenant = await this.prisma.tenant.findUnique({ where: { id: dto.tenantId } });
@@ -486,6 +486,35 @@ export class CrmComercialService {
       });
     });
     return this.getCompany(opportunity.companyId);
+  }
+
+  private async saveCompanyWhatsapp(
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    whatsapp: string | undefined,
+  ) {
+    if (whatsapp === undefined) return;
+    const value = whatsapp.trim();
+    const principal = await tx.prospectContact.findFirst({
+      where: { companyId, principal: true },
+    });
+    if (principal) {
+      await tx.prospectContact.update({
+        where: { id: principal.id },
+        data: { whatsapp: value },
+      });
+      return;
+    }
+    if (!value) return;
+    await tx.prospectContact.create({
+      data: {
+        companyId,
+        nome: 'Contato principal',
+        whatsapp: value,
+        telefone: value,
+        principal: true,
+      },
+    });
   }
 
   private companyData(dto: UpsertCompanyDto) {
