@@ -28,6 +28,7 @@ import {
   MoveOpportunityDto,
   PeriodQueryDto,
   UpsertActivityDto,
+  ReorderStagesDto,
   UpsertCatalogDto,
   UpsertCompanyDto,
   UpsertContactDto,
@@ -189,6 +190,16 @@ export class CrmComercialController {
   @Post('catalogos/etapas')
   createStage(@Body() dto: UpsertCatalogDto) {
     return this.catalog.createStage(dto);
+  }
+
+  @Post('catalogos/etapas/padrao')
+  restoreStages() {
+    return this.catalog.restoreDefaultStages();
+  }
+
+  @Patch('catalogos/etapas/ordem')
+  reorderStages(@Body() dto: ReorderStagesDto) {
+    return this.catalog.reorderStages(dto.ids);
   }
 
   @Patch('catalogos/etapas/:id')

@@ -1,4 +1,6 @@
 import {
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
@@ -401,7 +403,7 @@ export class UpsertCatalogDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(80)
   cor?: string;
 
   @IsOptional()
@@ -412,4 +414,11 @@ export class UpsertCatalogDto {
   @IsOptional()
   @IsIn(STAGE_KIND)
   kind?: (typeof STAGE_KIND)[number];
+}
+
+export class ReorderStagesDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsUUID('4', { each: true })
+  ids!: string[];
 }
