@@ -45,6 +45,7 @@ import { CadastroVendasModule } from './cadastro-vendas/cadastro-vendas.module';
 import { PlatformContratosModule } from './platform-contratos/platform-contratos.module';
 import { OnboardingModule } from './onboarding/onboarding.module';
 import { SuporteModule } from './suporte/suporte.module';
+import { CrmComercialModule } from './crm-comercial/crm-comercial.module';
 import { MelhoriasModule } from './melhorias/melhorias.module';
 import { PlatformFornecedorContratosModule } from './platform-fornecedor-contratos/platform-fornecedor-contratos.module';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -93,6 +94,7 @@ import { EvolutionModule } from './evolution/evolution.module';
     PlatformContratosModule,
     OnboardingModule,
     SuporteModule,
+    CrmComercialModule,
     MelhoriasModule,
     IntegracoesModule,
     ApiV1Module,

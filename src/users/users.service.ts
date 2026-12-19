@@ -995,6 +995,10 @@ export class UsersService {
     await clear(tx.melhoriaSolicitacao, 'responsavelId');
     await clear(tx.melhoriaComentario, 'autorId');
     await clear(tx.melhoriaHistorico, 'autorId');
+    await clear(tx.prospectOpportunity, 'responsavelId');
+    await clear(tx.prospectInteraction, 'autorId');
+    await clear(tx.prospectActivity, 'responsavelId');
+    await clear(tx.prospectObjection, 'autorId');
     await tx.user.updateMany({
       where: { desligadoPorId: userId },
       data: { desligadoPorId: null },

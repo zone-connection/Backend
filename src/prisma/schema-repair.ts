@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from './prisma.service';
 import { ensureLembretesPessoaisSchema } from '../lembretes/lembretes.schema';
+import { ensureCrmComercialSchema } from '../crm-comercial/crm-comercial.schema';
 
 const logger = new Logger('SchemaRepair');
 
@@ -464,6 +465,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
   } catch (err) {
     logger.error(
       'Não foi possível alinhar os formulários Meta do RH.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureCrmComercialSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o CRM Comercial.',
       err instanceof Error ? err.stack : err,
     );
   }

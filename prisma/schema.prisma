@@ -678,6 +678,11 @@ model User {
   melhoriaComentarios             MelhoriaComentario[] @relation("MelhoriaComentarioAutor")
   melhoriaHistoricos              MelhoriaHistorico[] @relation("MelhoriaHistoricoAutor")
 
+  prospectOportunidades           ProspectOpportunity[] @relation("ProspectResponsavel")
+  prospectInteracoes              ProspectInteraction[] @relation("ProspectInteractionAutor")
+  prospectAtividades              ProspectActivity[] @relation("ProspectActivityResponsavel")
+  prospectObjecoes                ProspectObjection[] @relation("ProspectObjectionAutor")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -5503,4 +5508,239 @@ model RhDocumento {
   @@index([tenantId, userId])
   @@index([tenantId, candidatoId])
   @@map("rh_documentos")
+}
+
+enum ProspectPotencial {
+  baixo
+  medio
+  alto
+}
+
+enum ProspectStageKind {
+  aberto
+  convertido
+  perdido
+}
+
+enum ProspectActivityStatus {
+  pendente
+  concluida
+  cancelada
+}
+
+/// Etapa do funil comercial interno da Zone Connection.
+model ProspectStage {
+  id        String            @id @default(uuid())
+  nome      String
+  slug      String            @unique
+  ordem     Int
+  cor       String            @default("#079ED4")
+  kind      ProspectStageKind @default(aberto)
+  ativo     Boolean           @default(true)
+  oportunidades ProspectOpportunity[]
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@index([ordem])
+  @@map("prospect_stages")
+}
+
+model ProspectSource {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  ativo     Boolean  @default(true)
+  empresas  ProspectCompany[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("prospect_sources")
+}
+
+model ProspectLossReason {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  ativo     Boolean  @default(true)
+  oportunidades ProspectOpportunity[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("prospect_loss_reasons")
+}
+
+model ProspectActivityType {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  ativo     Boolean  @default(true)
+  atividades ProspectActivity[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("prospect_activity_types")
+}
+
+model ProspectObjectionType {
+  id        String   @id @default(uuid())
+  nome      String   @unique
+  ativo     Boolean  @default(true)
+  objecoes  ProspectObjection[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("prospect_objection_types")
+}
+
+/// Imobiliária prospectada pela Zone Connection. Não é lead de tenant.
+model ProspectCompany {
+  id             String             @id @default(uuid())
+  nome           String
+  nomeNorm       String
+  cnpj           String?
+  cnpjDigits     String?            @unique
+  cidade         String             @default("")
+  estado         String             @default("")
+  site           String             @default("")
+  instagram      String             @default("")
+  qtdCorretores  Int?
+  sistemaAtual   String             @default("")
+  sourceId       String?
+  source         ProspectSource?    @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  potencial      ProspectPotencial  @default(medio)
+  interesse      ProspectPotencial  @default(medio)
+  observacoes    String             @default("")
+  contatos       ProspectContact[]
+  oportunidade   ProspectOpportunity?
+  atividades     ProspectActivity[]
+  interacoes     ProspectInteraction[]
+  objecoes       ProspectObjection[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@unique([nomeNorm, cidade])
+  @@index([potencial])
+  @@index([sourceId])
+  @@index([cidade])
+  @@map("prospect_companies")
+}
+
+model ProspectContact {
+  id          String          @id @default(uuid())
+  companyId   String
+  company     ProspectCompany @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  nome        String
+  cargo       String          @default("")
+  telefone    String          @default("")
+  whatsapp    String          @default("")
+  email       String          @default("")
+  observacoes String          @default("")
+  principal   Boolean         @default(false)
+  decisor     Boolean         @default(false)
+  atividades  ProspectActivity[]
+  interacoes  ProspectInteraction[]
+  objecoes    ProspectObjection[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([companyId])
+  @@map("prospect_contacts")
+}
+
+model ProspectOpportunity {
+  id                 String              @id @default(uuid())
+  companyId          String              @unique
+  company            ProspectCompany     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  stageId            String
+  stage              ProspectStage       @relation(fields: [stageId], references: [id], onDelete: Restrict)
+  responsavelId      String?
+  responsavel        User?               @relation("ProspectResponsavel", fields: [responsavelId], references: [id], onDelete: SetNull)
+  lossReasonId       String?
+  lossReason         ProspectLossReason? @relation(fields: [lossReasonId], references: [id], onDelete: SetNull)
+  lossNote           String              @default("")
+  convertidaEm       DateTime?
+  /// Cliente da plataforma vinculado na conversão, quando já existir.
+  tenantId           String?
+  semProximaAcao     String              @default("")
+  ultimoContatoEm    DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([stageId])
+  @@index([responsavelId])
+  @@index([convertidaEm])
+  @@map("prospect_opportunities")
+}
+
+model ProspectInteraction {
+  id            String           @id @default(uuid())
+  companyId     String
+  company       ProspectCompany  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId     String?
+  contact       ProspectContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  autorId       String?
+  autor         User?            @relation("ProspectInteractionAutor", fields: [autorId], references: [id], onDelete: SetNull)
+  tipo          String
+  descricao     String
+  ocorreuEm     DateTime         @default(now())
+  createdAt     DateTime         @default(now())
+
+  @@index([companyId, ocorreuEm])
+  @@index([tipo, ocorreuEm])
+  @@map("prospect_interactions")
+}
+
+model ProspectActivity {
+  id            String                  @id @default(uuid())
+  companyId     String
+  company       ProspectCompany         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId     String?
+  contact       ProspectContact?        @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  typeId        String
+  type          ProspectActivityType    @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  responsavelId String?
+  responsavel   User?                   @relation("ProspectActivityResponsavel", fields: [responsavelId], references: [id], onDelete: SetNull)
+  titulo        String
+  descricao     String                  @default("")
+  data          DateTime                @db.Date
+  horario       String                  @default("")
+  status        ProspectActivityStatus  @default(pendente)
+  concluidaEm   DateTime?
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+
+  @@index([status, data])
+  @@index([companyId])
+  @@index([responsavelId])
+  @@map("prospect_activities")
+}
+
+model ProspectObjection {
+  id          String                 @id @default(uuid())
+  companyId   String
+  company     ProspectCompany        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId   String?
+  contact     ProspectContact?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  typeId      String?
+  type        ProspectObjectionType? @relation(fields: [typeId], references: [id], onDelete: SetNull)
+  autorId     String?
+  autor       User?                  @relation("ProspectObjectionAutor", fields: [autorId], references: [id], onDelete: SetNull)
+  descricao   String
+  observacoes String                 @default("")
+  createdAt   DateTime               @default(now())
+
+  @@index([companyId, createdAt])
+  @@index([typeId])
+  @@map("prospect_objections")
+}
+
+model ProspectGoal {
+  id                 String   @id @default(uuid())
+  periodo            String   @unique
+  prospectadas       Int      @default(0)
+  primeirosContatos  Int      @default(0)
+  demonstracoes      Int      @default(0)
+  propostas          Int      @default(0)
+  convertidos        Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@map("prospect_goals")
 }
