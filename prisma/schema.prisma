@@ -206,6 +206,8 @@ model Tenant {
   checklistAtivo Boolean @default(false)
   /// Quantidade de leads atrasados que dispara um e-mail. 0 = desligado.
   leadsAtrasadosLimite Int @default(0)
+  /// Ordem padrão de exibição dos valores da proposta. Vazio = ordem padrão do sistema.
+  propostaValoresOrdem String[] @default([])
   /// Último dia em que o resumo de leads atrasados foi enviado.
   leadsAtrasadosAvisoEm DateTime?
 
@@ -1874,6 +1876,8 @@ model Proposta {
   posChaves      Int[] @default([])
   /// Parcelas intercaladas (vários valores).
   intercaladas   Int[] @default([])
+  /// semestrais | trimestrais | anuais. Vazio mantém o nome Intercaladas.
+  intercaladasTipo String @default("")
   fgts           Int?
   moraBem        Int?
   mcmv           Int?

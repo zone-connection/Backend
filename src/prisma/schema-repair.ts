@@ -476,6 +476,25 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
       err instanceof Error ? err.stack : err,
     );
   }
+  try {
+    await ensurePropostaOrdemSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar a ordem dos valores da proposta.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+}
+
+export async function ensurePropostaOrdemSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "tenants"
+      ADD COLUMN IF NOT EXISTS "propostaValoresOrdem" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "propostas"
+      ADD COLUMN IF NOT EXISTS "intercaladasTipo" TEXT NOT NULL DEFAULT ''
+  `);
 }
 
 export async function ensureMetaRhFormsSchema(prisma: PrismaService) {

@@ -20,6 +20,13 @@ import { PropostaHistoricoService } from "./proposta-historico.service";
 
 const userMini = { select: { id: true, name: true } } as const;
 
+function normalizarIntercaladasTipo(value?: string | null) {
+  if (value === "semestrais" || value === "trimestrais" || value === "anuais") {
+    return value;
+  }
+  return "";
+}
+
 const propostaSelect = {
   id: true,
   codigo: true,
@@ -73,6 +80,7 @@ const propostaSelect = {
   preChaves: true,
   posChaves: true,
   intercaladas: true,
+  intercaladasTipo: true,
   fgts: true,
   moraBem: true,
   mcmv: true,
@@ -435,6 +443,7 @@ export class PropostasService {
         preChaves: dto.preChaves ?? [],
         posChaves: dto.posChaves ?? [],
         intercaladas: dto.intercaladas ?? [],
+        intercaladasTipo: normalizarIntercaladasTipo(dto.intercaladasTipo),
         fgts: dto.fgts ?? null,
         moraBem: dto.moraBem ?? null,
         mcmv: dto.mcmv ?? null,
@@ -511,6 +520,9 @@ export class PropostasService {
     if (dto.preChaves !== undefined) data.preChaves = dto.preChaves;
     if (dto.posChaves !== undefined) data.posChaves = dto.posChaves;
     if (dto.intercaladas !== undefined) data.intercaladas = dto.intercaladas;
+    if (dto.intercaladasTipo !== undefined) {
+      data.intercaladasTipo = normalizarIntercaladasTipo(dto.intercaladasTipo);
+    }
     if (dto.fgts !== undefined) data.fgts = dto.fgts;
     if (dto.moraBem !== undefined) data.moraBem = dto.moraBem;
     if (dto.mcmv !== undefined) data.mcmv = dto.mcmv;

@@ -1357,6 +1357,61 @@ $purge$;
     return tenant;
   }
 
+  private readonly propostaValorChaves = [
+    'financiamento',
+    'mcmv',
+    'moraBem',
+    'intercaladas',
+    'preChaves',
+    'posChaves',
+    'entrada',
+    'fgts',
+    'parcelaCaixa',
+  ];
+
+  private normalizarPropostaValoresOrdem(raw: string[] | null | undefined) {
+    const seen = new Set<string>();
+    const ordem: string[] = [];
+    for (const item of raw ?? []) {
+      if (this.propostaValorChaves.includes(item) && !seen.has(item)) {
+        seen.add(item);
+        ordem.push(item);
+      }
+    }
+    for (const chave of this.propostaValorChaves) {
+      if (!seen.has(chave)) ordem.push(chave);
+    }
+    return ordem;
+  }
+
+  async getPropostaValoresOrdem(requester: AuthenticatedUser) {
+    const tenantId = requireTenantId(requester);
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { propostaValoresOrdem: true },
+    });
+    if (!tenant) {
+      throw new NotFoundException('Tenant não encontrado.');
+    }
+    return {
+      ordem: this.normalizarPropostaValoresOrdem(tenant.propostaValoresOrdem),
+    };
+  }
+
+  async updatePropostaValoresOrdem(
+    requester: AuthenticatedUser,
+    ordem: string[],
+  ) {
+    const tenantId = this.assertCanEditCompany(requester);
+    await this.ensureExists(tenantId);
+    const normalizada = this.normalizarPropostaValoresOrdem(ordem);
+    await this.prisma.tenant.update({
+      where: { id: tenantId },
+      data: { propostaValoresOrdem: normalizada },
+    });
+    return { ordem: normalizada };
+  }
+
   /** Atualiza nome/documento/CRECI/contato da imobiliária (admin). */
   async updateCompanyProfile(
     requester: AuthenticatedUser,

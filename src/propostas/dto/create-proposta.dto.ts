@@ -273,6 +273,11 @@ export class CreatePropostaDto {
   intercaladas?: number[];
 
   @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  intercaladasTipo?: string;
+
+  @IsOptional()
   @Transform(toIntArray)
   @IsArray({ message: "Sinais deve ser uma lista." })
   @IsInt({ each: true, message: "Sinal inválido." })
