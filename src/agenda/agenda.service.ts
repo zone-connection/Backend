@@ -41,6 +41,7 @@ import {
   janelasConflitam,
   mesmoRecursoVisita,
 } from './visita-disponibilidade';
+import { tituloComPrefixoTipo } from './agendamento-titulo';
 
 const MAX_RECURRENCE_OCCURRENCES = 366;
 
@@ -1586,7 +1587,10 @@ export class AgendaService {
       leadId: lead?.id ?? null,
       autorId: requester.id,
       atribuidoParaId: atribuidoPara?.id ?? null,
-      titulo: dto.titulo.trim(),
+      titulo: tituloComPrefixoTipo(
+        dto.tipo as AgendamentoTipo,
+        dto.titulo,
+      ),
       tipo: dto.tipo as AgendamentoTipo,
       escopo,
       solicitacaoStatus,
@@ -1846,7 +1850,12 @@ export class AgendaService {
     }
 
     const data: Prisma.AgendamentoUpdateInput = {};
-    if (dto.titulo !== undefined) data.titulo = dto.titulo.trim();
+    if (dto.titulo !== undefined || dto.tipo !== undefined) {
+      data.titulo = tituloComPrefixoTipo(
+        nextTipo,
+        dto.titulo ?? existing.titulo,
+      );
+    }
     if (dto.tipo !== undefined) data.tipo = dto.tipo as AgendamentoTipo;
     if (dto.status !== undefined) {
       data.status = dto.status as AgendamentoStatus;
@@ -2246,7 +2255,10 @@ export class AgendaService {
   }): Promise<string> {
     const endsAt = new Date(input.startsAt.getTime() + 30 * 60 * 1000);
     const data = {
-      titulo: input.titulo,
+      titulo: tituloComPrefixoTipo(
+        input.tipo ?? AgendamentoTipo.tarefa,
+        input.titulo,
+      ),
       observacoes: input.descricao || null,
       startsAt: input.startsAt,
       endsAt,

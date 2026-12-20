@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  AgendamentoTipo,
   Prisma,
   Role,
   TarefaLembrete,
@@ -21,6 +22,7 @@ import { requireTenantId } from '../common/utils/tenant';
 import { resolveNotifyEmail } from '../mailer/mailer.service';
 import { MailerService } from '../mailer/mailer.service';
 import { AgendaService } from '../agenda/agenda.service';
+import { tituloComPrefixoTipo } from '../agenda/agendamento-titulo';
 import { isCorretorLike } from '../common/utils/roles';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -323,7 +325,10 @@ export class TarefasService implements OnModuleInit, OnModuleDestroy {
     const venceEm = venceEmFrom(dto.data, dto.horario);
     return {
       tenantId,
-      titulo: dto.titulo.trim(),
+      titulo: tituloComPrefixoTipo(
+        (dto.tipo ?? 'tarefa') as AgendamentoTipo,
+        dto.titulo,
+      ),
       descricao: dto.descricao?.trim() ?? '',
       data: dto.data,
       horario: dto.horario ?? null,

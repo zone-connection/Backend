@@ -28,6 +28,10 @@ import {
   parseAllowedRedirectUris,
   pickRedirectUri,
 } from './google-oauth.util';
+import {
+  GOOGLE_EVENT_COLOR,
+  tituloComPrefixoTipo,
+} from '../agenda/agendamento-titulo';
 
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const USERINFO_SCOPE = 'https://www.googleapis.com/auth/userinfo.email';
@@ -250,6 +254,7 @@ export class GoogleCalendarService {
   ) {
     if (!this.shouldPush(item)) {
       if (
+        item.tipo === AgendamentoTipo.bloqueio ||
         item.status === AgendamentoStatus.cancelado ||
         item.solicitacaoStatus === AgendamentoSolicitacaoStatus.recusada
       ) {
@@ -571,9 +576,10 @@ export class GoogleCalendarService {
       'Criado no CRM Zone Connection',
     ].filter(Boolean);
     return {
-      summary: item.titulo,
+      summary: tituloComPrefixoTipo(item.tipo, item.titulo),
       description: lines.join('\n'),
       location: item.local?.trim() || undefined,
+      colorId: GOOGLE_EVENT_COLOR[item.tipo] ?? '9',
       start: {
         dateTime: new Date(item.startsAt).toISOString(),
         timeZone: TIME_ZONE,
