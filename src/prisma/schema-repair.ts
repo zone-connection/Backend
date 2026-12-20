@@ -469,6 +469,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     );
   }
   try {
+    await ensureMetaFormEquipesSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar os formulários Meta das equipes.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
     await ensureCrmComercialSchema(prisma);
   } catch (err) {
     logger.error(
@@ -494,6 +502,55 @@ export async function ensurePropostaOrdemSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(`
     ALTER TABLE "propostas"
       ADD COLUMN IF NOT EXISTS "intercaladasTipo" TEXT NOT NULL DEFAULT ''
+  `);
+}
+
+export async function ensureMetaFormEquipesSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "tenant_meta_form_equipes" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "pageId" TEXT NOT NULL,
+      "formId" TEXT NOT NULL,
+      "formName" TEXT NOT NULL DEFAULT '',
+      "equipeId" TEXT NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "tenant_meta_form_equipes_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "tenant_meta_form_equipes_tenantId_formId_key"
+      ON "tenant_meta_form_equipes"("tenantId", "formId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "tenant_meta_form_equipes_tenantId_pageId_idx"
+      ON "tenant_meta_form_equipes"("tenantId", "pageId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "tenant_meta_form_equipes_equipeId_idx"
+      ON "tenant_meta_form_equipes"("equipeId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'tenant_meta_form_equipes_tenantId_fkey'
+      ) THEN
+        ALTER TABLE "tenant_meta_form_equipes"
+          ADD CONSTRAINT "tenant_meta_form_equipes_tenantId_fkey"
+          FOREIGN KEY ("tenantId") REFERENCES "tenants"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'tenant_meta_form_equipes_equipeId_fkey'
+      ) THEN
+        ALTER TABLE "tenant_meta_form_equipes"
+          ADD CONSTRAINT "tenant_meta_form_equipes_equipeId_fkey"
+          FOREIGN KEY ("equipeId") REFERENCES "equipes"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
   `);
 }
 

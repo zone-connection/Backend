@@ -243,6 +243,7 @@ model Tenant {
   metaRecorrencias  MetaRecorrencia[]
   metaConnections   TenantMetaConnection[]
   metaRhForms       TenantMetaRhForm[]
+  metaFormEquipes   TenantMetaFormEquipe[]
   metaOAuthPending  TenantMetaOAuthPending[]
   ozapConnections   TenantOzapConnection[]
   whatsappConnections WhatsappConnection[]
@@ -358,6 +359,26 @@ model TenantMetaRhForm {
   @@unique([tenantId, formId])
   @@index([tenantId, pageId])
   @@map("tenant_meta_rh_forms")
+}
+
+/// Formulário Lead Ads cujo lead entra no pool de uma equipe.
+model TenantMetaFormEquipe {
+  id       String @id @default(uuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pageId   String
+  formId   String
+  formName String @default("")
+  equipeId String
+  equipe   Equipe @relation(fields: [equipeId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, formId])
+  @@index([tenantId, pageId])
+  @@index([equipeId])
+  @@map("tenant_meta_form_equipes")
 }
 
 /// Token de usuário Meta entre o callback OAuth e a escolha da Página.
@@ -748,6 +769,8 @@ model Equipe {
   funis EquipeFunil[]
 
   filaMembros LeadFilaMembro[]
+
+  metaForms TenantMetaFormEquipe[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

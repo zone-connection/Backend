@@ -133,6 +133,9 @@ function createService(opts: {
     leadEmpreendimentoInteresse: {
       create: async () => ({}),
     },
+    tenantMetaFormEquipe: {
+      findFirst: async () => null,
+    },
     leadInscricaoCampanha: {
       create: async () => ({ id: 'inscricao-1' }),
     },

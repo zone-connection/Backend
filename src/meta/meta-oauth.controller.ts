@@ -8,6 +8,7 @@ import { Roles } from '../common/decorators/roles.decorator';
 import { RolesGuard } from '../common/guards/roles.guard';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { CompleteMetaOAuthDto } from './dto/complete-meta-oauth.dto';
+import { SaveMetaFormDestinosDto } from './dto/save-meta-form-destinos.dto';
 import { SaveMetaRhFormsDto } from './dto/save-meta-rh-forms.dto';
 import { MetaOAuthService } from './meta-oauth.service';
 
@@ -70,6 +71,16 @@ export class MetaOAuthController {
   @Roles(Role.admin, Role.gerente, Role.super_admin)
   forms(@CurrentUser() user: AuthenticatedUser) {
     return this.metaOAuth.listForms(user);
+  }
+
+  @Put('forms/destinos')
+  @UseGuards(RolesGuard)
+  @Roles(Role.admin, Role.gerente, Role.super_admin)
+  saveFormDestinos(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: SaveMetaFormDestinosDto,
+  ) {
+    return this.metaOAuth.saveFormDestinos(user, dto);
   }
 
   @Put('forms/rh')
