@@ -1,9 +1,21 @@
-import { Controller, Get, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
+import { UpdateGooglePersonalEventDto } from './dto/update-google-personal-event.dto';
 import { GoogleCalendarService } from './google-calendar.service';
 
 @Controller('integrations/google')
@@ -50,5 +62,22 @@ export class GoogleCalendarController {
   @Post('disconnect')
   disconnect(@CurrentUser() user: AuthenticatedUser) {
     return this.googleCalendar.disconnect(user);
+  }
+
+  @Patch('events/:eventId')
+  updatePersonalEvent(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('eventId') eventId: string,
+    @Body() dto: UpdateGooglePersonalEventDto,
+  ) {
+    return this.googleCalendar.updateOwnPersonalEvent(user, eventId, dto);
+  }
+
+  @Delete('events/:eventId')
+  deletePersonalEvent(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('eventId') eventId: string,
+  ) {
+    return this.googleCalendar.deleteOwnPersonalEvent(user, eventId);
   }
 }

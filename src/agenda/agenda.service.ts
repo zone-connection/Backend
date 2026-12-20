@@ -42,6 +42,10 @@ import {
   mesmoRecursoVisita,
 } from './visita-disponibilidade';
 import { tituloComPrefixoTipo } from './agendamento-titulo';
+import {
+  GOOGLE_PESSOAL_ID_PREFIX,
+  isGooglePessoalId,
+} from '../google-calendar/google-personal-events';
 
 const MAX_RECURRENCE_OCCURRENCES = 366;
 
@@ -121,7 +125,7 @@ const ANIVERSARIO_ID_PREFIX = 'aniversario:';
 
 type AgendamentoListItem = Prisma.AgendamentoGetPayload<{
   select: typeof agendamentoSelect;
-}> & { isAniversario?: boolean };
+}> & { isAniversario?: boolean; isGooglePessoal?: boolean };
 
 function isAniversarioId(id: string) {
   return id.startsWith(ANIVERSARIO_ID_PREFIX);
@@ -169,11 +173,12 @@ export class AgendaService {
         if (query.to) where.startsAt.lte = new Date(query.to);
       }
 
-      return this.prisma.agendamento.findMany({
+      const rows = await this.prisma.agendamento.findMany({
         where,
         select: agendamentoSelect,
         orderBy: { startsAt: 'asc' },
       });
+      return this.anexarGooglePessoal(rows, query, requester);
     }
 
     const sharedAccess = await this.buildSharedAccessFilter(
@@ -279,7 +284,93 @@ export class AgendaService {
 
     const merged =
       aniversarios.length === 0 ? rows : [...rows, ...aniversarios];
-    return this.aplicarAgendaComercial(merged, query, requester);
+    const comGoogle = await this.anexarGooglePessoal(merged, query, requester);
+    return this.aplicarAgendaComercial(comGoogle, query, requester);
+  }
+
+  /**
+   * Eventos pessoais do Google entram só na agenda de quem conectou.
+   * Gerente e admin, ao abrir a agenda de outra pessoa, veem apenas o CRM.
+   */
+  private async anexarGooglePessoal(
+    rows: AgendamentoListItem[],
+    query: QueryAgendamentoDto,
+    requester: AuthenticatedUser,
+  ): Promise<AgendamentoListItem[]> {
+    if (query.corretorId && query.corretorId !== requester.id) return rows;
+    if (query.empreendimentoId || query.imovelId) return rows;
+    if (this.isAgendaComercial(query)) return rows;
+    if (query.tipo && query.tipo !== AgendamentoTipo.outro) return rows;
+    if (query.status && query.status !== AgendamentoStatus.agendado) return rows;
+    if (!query.from || !query.to) return rows;
+
+    const from = new Date(query.from);
+    const to = new Date(query.to);
+    const eventos = await this.googleCalendar.listOwnPersonalEvents(
+      requester.id,
+      from,
+      to,
+    );
+    if (eventos.length === 0) return rows;
+
+    const tenantId = requester.tenantId ?? rows[0]?.tenantId;
+    if (!tenantId) return rows;
+    const now = new Date();
+    const pessoais: AgendamentoListItem[] = eventos.map((evento) => ({
+      id: `${GOOGLE_PESSOAL_ID_PREFIX}${evento.googleEventId}`,
+      tenantId,
+      leadId: null,
+      autorId: requester.id,
+      atribuidoParaId: requester.id,
+      titulo: evento.titulo,
+      tipo: AgendamentoTipo.outro,
+      status: AgendamentoStatus.agendado,
+      escopo: AgendamentoEscopo.pessoal,
+      solicitacaoStatus: AgendamentoSolicitacaoStatus.nenhuma,
+      alvoTipo: AgendamentoAlvo.nenhum,
+      alvoEquipeId: null,
+      alvoGerenteId: null,
+      seriesId: null,
+      recurrenceFreq: AgendamentoRecurrenceFreq.unica,
+      recurrenceDays: [],
+      recurrenceUntil: null,
+      startsAt: evento.startsAt,
+      endsAt: evento.endsAt,
+      local: evento.local,
+      observacoes: evento.observacoes,
+      funilStage: null,
+      contaAtraso: false,
+      empreendimentoId: null,
+      imovelId: null,
+      toleranciaAtiva: false,
+      bloqueadoAte: null,
+      muralChaveId: null,
+      chaveRetiradaEm: null,
+      motivoRecusa: null,
+      origemTarefa: false,
+      aprovadoAt: null,
+      createdAt: now,
+      updatedAt: now,
+      autor: {
+        id: requester.id,
+        name: requester.name,
+        role: requester.role,
+      },
+      atribuidoPara: {
+        id: requester.id,
+        name: requester.name,
+        role: requester.role,
+      },
+      aprovadoPor: null,
+      alvoEquipe: null,
+      alvoGerente: null,
+      lead: null,
+      empreendimento: null,
+      imovel: null,
+      muralChave: null,
+      isGooglePessoal: true,
+    }));
+    return [...rows, ...pessoais];
   }
 
   private isAgendaComercial(query: QueryAgendamentoDto) {
@@ -305,7 +396,7 @@ export class AgendaService {
       AgendamentoTipo.outro,
     ]);
     const base = rows.filter((item) => {
-      if (isAniversarioId(item.id)) return false;
+      if (isAniversarioId(item.id) || isGooglePessoalId(item.id)) return false;
       const daOperacao = Boolean(
         item.leadId ||
           item.imovelId ||
@@ -985,6 +1076,11 @@ export class AgendaService {
     if (isAniversarioId(id)) {
       throw new NotFoundException(
         'Aniversários são somente leitura e não podem ser abertos como compromisso.',
+      );
+    }
+    if (isGooglePessoalId(id)) {
+      throw new NotFoundException(
+        'Eventos pessoais do Google Agenda são somente leitura.',
       );
     }
     const tenantId = requireTenantId(requester);
@@ -1752,6 +1848,11 @@ export class AgendaService {
         'Aniversários de corretores são somente leitura.',
       );
     }
+    if (isGooglePessoalId(id)) {
+      throw new BadRequestException(
+        'Eventos pessoais do Google Agenda são somente leitura.',
+      );
+    }
     const tenantId = requireTenantId(requester);
     const existing = await this.prisma.agendamento.findFirst({
       where: { id, tenantId },
@@ -2147,6 +2248,11 @@ export class AgendaService {
     if (isAniversarioId(id)) {
       throw new BadRequestException(
         'Aniversários de corretores são somente leitura.',
+      );
+    }
+    if (isGooglePessoalId(id)) {
+      throw new BadRequestException(
+        'Eventos pessoais do Google Agenda são somente leitura.',
       );
     }
     const tenantId = requireTenantId(requester);

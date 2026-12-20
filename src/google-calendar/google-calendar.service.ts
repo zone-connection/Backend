@@ -32,6 +32,13 @@ import {
   GOOGLE_EVENT_COLOR,
   tituloComPrefixoTipo,
 } from '../agenda/agendamento-titulo';
+import {
+  isCrmGoogleCopy,
+  toGooglePersonalEvent,
+  type GoogleCalendarListedEvent,
+  type GooglePersonalEvent,
+} from './google-personal-events';
+import { UpdateGooglePersonalEventDto } from './dto/update-google-personal-event.dto';
 
 const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const USERINFO_SCOPE = 'https://www.googleapis.com/auth/userinfo.email';
@@ -227,6 +234,107 @@ export class GoogleCalendarService {
     return this.enqueue(agendamentoId, () =>
       this.removeAgendamentoNow(agendamentoId),
     );
+  }
+
+  /**
+   * Eventos da agenda Google do próprio usuário que não nasceram no CRM.
+   * Nunca consulta a conta de outra pessoa.
+   */
+  async listOwnPersonalEvents(
+    userId: string,
+    from: Date,
+    to: Date,
+  ): Promise<GooglePersonalEvent[]> {
+    if (!this.isConfigured()) return [];
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return [];
+    if (from.getTime() > to.getTime()) return [];
+
+    const connection = await this.prisma.userGoogleCalendar.findUnique({
+      where: { userId },
+    });
+    if (!connection) return [];
+
+    try {
+      const accessToken = await this.accessTokenFor(connection);
+      if (!accessToken) return [];
+
+      const mapped = await this.prisma.userGoogleCalendarEvent.findMany({
+        where: { connectionId: connection.id },
+        select: { googleEventId: true },
+      });
+      const mappedIds = new Set(mapped.map((row) => row.googleEventId));
+      const listed = await this.listCalendarEvents(
+        connection.calendarId,
+        accessToken,
+        from,
+        to,
+      );
+      return listed
+        .map((event) => toGooglePersonalEvent(event, mappedIds))
+        .filter((event): event is GooglePersonalEvent => event != null);
+    } catch (err) {
+      this.logger.warn(
+        `Falha ao ler a agenda Google de ${userId}: ${err instanceof Error ? err.message : err}`,
+      );
+      return [];
+    }
+  }
+
+  async updateOwnPersonalEvent(
+    user: AuthenticatedUser,
+    googleEventId: string,
+    dto: UpdateGooglePersonalEventDto,
+  ) {
+    const { connection, accessToken, event } =
+      await this.requireOwnPersonalEvent(user.id, googleEventId);
+    const startsAt = new Date(dto.startsAt);
+    const endsAt = dto.endsAt
+      ? new Date(dto.endsAt)
+      : new Date(startsAt.getTime() + 60 * 60 * 1000);
+    if (Number.isNaN(startsAt.getTime()) || Number.isNaN(endsAt.getTime())) {
+      throw new BadRequestException('Informe a data e o horário.');
+    }
+    if (endsAt.getTime() <= startsAt.getTime()) {
+      throw new BadRequestException('O término precisa ser depois do início.');
+    }
+
+    const updated = await this.calendarFetch<GoogleCalendarListedEvent>(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(connection.calendarId)}/events/${encodeURIComponent(googleEventId)}`,
+      {
+        method: 'PATCH',
+        accessToken,
+        body: {
+          summary: dto.titulo.trim(),
+          location: dto.local?.trim() || '',
+          description: dto.observacoes?.trim() || '',
+          start: { dateTime: startsAt.toISOString(), timeZone: TIME_ZONE },
+          end: { dateTime: endsAt.toISOString(), timeZone: TIME_ZONE },
+        },
+      },
+    );
+    if (!updated.ok) {
+      throw new BadRequestException(
+        'Não foi possível atualizar o evento no Google Agenda.',
+      );
+    }
+    return { ok: true, id: event.id ?? googleEventId };
+  }
+
+  async deleteOwnPersonalEvent(user: AuthenticatedUser, googleEventId: string) {
+    const { connection, accessToken } = await this.requireOwnPersonalEvent(
+      user.id,
+      googleEventId,
+    );
+    const removed = await this.calendarFetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(connection.calendarId)}/events/${encodeURIComponent(googleEventId)}`,
+      { method: 'DELETE', accessToken },
+    );
+    if (!removed.ok) {
+      throw new BadRequestException(
+        'Não foi possível excluir o evento no Google Agenda.',
+      );
+    }
+    return { ok: true };
   }
 
   async removeMany(agendamentoIds: string[]) {
@@ -564,6 +672,76 @@ export class GoogleCalendarService {
     for (const item of items) {
       await this.syncAgendamento(item, { onlyUserId: userId });
     }
+  }
+
+  private async requireOwnPersonalEvent(userId: string, googleEventId: string) {
+    this.assertConfigured();
+    const eventId = googleEventId.trim();
+    if (!eventId) {
+      throw new BadRequestException('Evento do Google Agenda inválido.');
+    }
+    const connection = await this.prisma.userGoogleCalendar.findUnique({
+      where: { userId },
+    });
+    if (!connection) {
+      throw new BadRequestException('Conecte o Google Agenda para alterar este evento.');
+    }
+    const accessToken = await this.accessTokenFor(connection);
+    if (!accessToken) {
+      throw new BadRequestException(
+        'Não foi possível acessar o Google Agenda. Reconecte a conta.',
+      );
+    }
+    const mapped = await this.prisma.userGoogleCalendarEvent.findFirst({
+      where: { connectionId: connection.id, googleEventId: eventId },
+      select: { id: true },
+    });
+    const listed = await this.calendarFetch<GoogleCalendarListedEvent>(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(connection.calendarId)}/events/${encodeURIComponent(eventId)}`,
+      { method: 'GET', accessToken },
+    );
+    if (!listed.ok || !listed.json || listed.json.status === 'cancelled') {
+      throw new BadRequestException('Evento do Google Agenda não encontrado.');
+    }
+    const mappedIds = new Set(mapped ? [eventId] : []);
+    if (isCrmGoogleCopy(listed.json, mappedIds)) {
+      throw new BadRequestException(
+        'Este evento veio do CRM. Edite ou exclua pelo compromisso.',
+      );
+    }
+    return { connection, accessToken, event: listed.json };
+  }
+
+  private async listCalendarEvents(
+    calendarId: string,
+    accessToken: string,
+    from: Date,
+    to: Date,
+  ) {
+    const items: GoogleCalendarListedEvent[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < 4; page += 1) {
+      const params = new URLSearchParams({
+        singleEvents: 'true',
+        orderBy: 'startTime',
+        timeMin: from.toISOString(),
+        timeMax: to.toISOString(),
+        maxResults: '250',
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+      const listed = await this.calendarFetch<{
+        items?: GoogleCalendarListedEvent[];
+        nextPageToken?: string;
+      }>(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?${params.toString()}`,
+        { method: 'GET', accessToken },
+      );
+      if (!listed.ok) break;
+      items.push(...(listed.json?.items ?? []));
+      pageToken = listed.json?.nextPageToken;
+      if (!pageToken) break;
+    }
+    return items;
   }
 
   private eventBody(item: GoogleSyncAgendamento) {
