@@ -744,19 +744,14 @@ export class AuthService {
   }
 
   private async issueTokens(user: User): Promise<AuthTokens> {
+    // Só identidade: permissões no JWT incham o cookie e o browser descarta
+    // a sessão logo após o login (usuário entra e é desconectado).
     const payload: JwtPayload = {
       sub: user.id,
       email: user.email,
       role: user.role as Role,
       name: user.name,
       tenantId: user.tenantId,
-      financeiroPerms: {
-        view: user.financeiroCanView !== false,
-        create: user.financeiroCanCreate !== false,
-        edit: user.financeiroCanEdit !== false,
-        delete: user.financeiroCanDelete !== false,
-      },
-      permissions: sanitizeUserPermissions(user.permissions),
     };
 
     const accessExpiresIn = this.config.get<string>(
