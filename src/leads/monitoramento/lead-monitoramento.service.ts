@@ -25,6 +25,14 @@ import { AuthenticatedUser } from '../../common/types/authenticated-user';
 import { requireTenantId } from '../../common/utils/tenant';
 import { hasUserModule } from '../../common/utils/user-permissions';
 import { resolveEtapaPapel } from '../../funis/funil-etapa-papel.util';
+import {
+  atividadeAgendadaWhere,
+  isentoDeAtrasoWhere,
+  isStatusAprovadoLead,
+  leadIsentoDeAtraso,
+  slugsAPartirDeAnalise,
+  slugsPapelAprovado,
+} from '../lead-atraso.util';
 import { AdiarPrazoDto } from '../dto/adiar-prazo.dto';
 import {
   addPrazo,
@@ -116,18 +124,23 @@ type EtapaCtx = {
   slug: string;
   label: string;
   papel: FunilEtapaPapel | null;
+  sortOrder: number;
   prazoValor: number | null;
   prazoUnidade: PrazoUnidade;
   alertaAntecedenciaPercent: number;
 };
 
-type FunilCtx = {
+export type FunilCtx = {
   inatividadeMs: number;
   inatividadeValor: number;
   inatividadeUnidade: PrazoUnidade;
   notificarAtraso: boolean;
   etapasBySlug: Map<string, EtapaCtx>;
   terminalSlugs: string[];
+  /** Análise e etapas seguintes, aprovado e terminais: sem atraso. */
+  quietSlugs: string[];
+  /** Análise em diante e venda: o sistema não redistribui. */
+  redistribuicaoBloqueadaSlugs: string[];
 };
 
 export type LeadTimingFields = {
@@ -164,6 +177,9 @@ type LeadTimingRow = {
   alertaProximoAt: Date | null;
   prazoAdiado: boolean;
   corretor?: { id: string; name: string } | null;
+  documentacoes?: Array<{ status1: string | null }>;
+  analise?: { status: string } | null;
+  temAtividadeAgendada?: boolean;
 };
 
 export const leadTimingSelect = {
@@ -201,6 +217,7 @@ export class LeadMonitoramentoService {
           slug: true,
           label: true,
           papel: true,
+          sortOrder: true,
           prazoValor: true,
           prazoUnidade: true,
           alertaAntecedenciaPercent: true,
@@ -231,19 +248,33 @@ export class LeadMonitoramentoService {
     const etapas = funil?.etapas ?? [];
     const etapasBySlug = new Map<string, EtapaCtx>();
     const terminalSlugs: string[] = [];
+    const etapasAtraso: EtapaCtx[] = [];
     for (const e of etapas) {
       const papel = resolveEtapaPapel(e, etapas) ?? papelPorNome(e.label, e.slug);
       const etapa: EtapaCtx = {
         slug: e.slug,
         label: e.label,
         papel,
+        sortOrder: e.sortOrder,
         prazoValor: e.prazoValor,
         prazoUnidade: e.prazoUnidade,
         alertaAntecedenciaPercent: e.alertaAntecedenciaPercent,
       };
       etapasBySlug.set(e.slug, etapa);
+      etapasAtraso.push(etapa);
       if (isEtapaTerminal(papel)) terminalSlugs.push(e.slug);
     }
+    const aPartirDeAnalise = slugsAPartirDeAnalise(etapasAtraso);
+    const aprovadoSlugs = slugsPapelAprovado(etapasAtraso);
+    const vendaSlugs = etapasAtraso
+      .filter((etapa) => etapa.papel === FunilEtapaPapel.venda)
+      .map((etapa) => etapa.slug);
+    const quietSlugs = [
+      ...new Set([...terminalSlugs, ...aPartirDeAnalise, ...aprovadoSlugs]),
+    ];
+    const redistribuicaoBloqueadaSlugs = [
+      ...new Set([...aPartirDeAnalise, ...aprovadoSlugs, ...vendaSlugs]),
+    ];
 
     const inatividadeValor =
       funil?.inatividadeValor ?? DEFAULT_INATIVIDADE_VALOR;
@@ -258,6 +289,8 @@ export class LeadMonitoramentoService {
       notificarAtraso: funil?.notificarAtraso !== false,
       etapasBySlug,
       terminalSlugs,
+      quietSlugs,
+      redistribuicaoBloqueadaSlugs,
     };
   }
 
@@ -415,19 +448,17 @@ export class LeadMonitoramentoService {
   ): Prisma.LeadWhereInput | null {
     if (!filtro || filtro === 'todos') return null;
     const idleBefore = new Date(now.getTime() - ctx.inatividadeMs);
-    const notTerminal: Prisma.LeadWhereInput =
-      ctx.terminalSlugs.length > 0
-        ? { stage: { notIn: ctx.terminalSlugs } }
-        : {};
+    const podeAtrasar = isentoDeAtrasoWhere(ctx.quietSlugs, now);
 
     if (filtro === 'sem_movimentacao') {
-      return { lastMovementAt: { lt: idleBefore }, ...notTerminal };
+      return { lastMovementAt: { lt: idleBefore }, ...podeAtrasar };
     }
     if (filtro === 'em_atraso') {
       return {
-        ...notTerminal,
+        ...podeAtrasar,
         OR: [
           { prazoDueAt: { lt: now } },
+          { lastMovementAt: { lt: idleBefore } },
           { agendamentos: { some: overdueTarefaWhere(now) } },
         ],
       };
@@ -436,7 +467,7 @@ export class LeadMonitoramentoService {
       return {
         alertaProximoAt: { lte: now },
         prazoDueAt: { gte: now },
-        ...notTerminal,
+        ...podeAtrasar,
       };
     }
     return {
@@ -446,7 +477,7 @@ export class LeadMonitoramentoService {
           OR: [{ alertaProximoAt: null }, { alertaProximoAt: { gt: now } }],
         },
       ],
-      ...notTerminal,
+      ...podeAtrasar,
     };
   }
 
@@ -494,17 +525,26 @@ export class LeadMonitoramentoService {
     requester: AuthenticatedUser,
     now = new Date(),
   ): Promise<Array<T & { monitoramento: LeadMonitoramento }>> {
-    const decorated = this.decorateLeads(leads, ctx, requester, now);
-    if (decorated.length === 0) return decorated;
+    if (leads.length === 0) return [];
     const tenantId = requireTenantId(requester);
-    const byLead = await this.loadOverdueTarefas(
-      tenantId,
-      decorated.map((lead) => lead.id),
+    const ids = leads.map((lead) => lead.id);
+    const [isencao, byLead] = await Promise.all([
+      this.loadIsencaoAtraso(tenantId, ids, now),
+      this.loadOverdueTarefas(tenantId, ids, now),
+    ]);
+    const decorated = this.decorateLeads(
+      leads.map((lead) => ({
+        ...lead,
+        temAtividadeAgendada: isencao.agendados.has(lead.id),
+        documentacoes: lead.documentacoes ?? isencao.documentacoes.get(lead.id),
+        analise: lead.analise ?? isencao.analises.get(lead.id) ?? null,
+      })),
+      ctx,
+      requester,
       now,
     );
     return decorated.map((lead) => {
-      const etapa = ctx.etapasBySlug.get(lead.stage);
-      if (isEtapaTerminal(etapa?.papel)) {
+      if (this.leadEstaQuieto(lead, ctx)) {
         return {
           ...lead,
           monitoramento: this.monitoramentoQuieto(lead.monitoramento),
@@ -729,9 +769,7 @@ export class LeadMonitoramentoService {
           { tipo: ContatoTipo.lead },
           { perdidoAt: null },
           { corretorId: { not: null } },
-          ...(ctx.terminalSlugs.length > 0
-            ? [{ stage: { notIn: ctx.terminalSlugs } }]
-            : []),
+          isentoDeAtrasoWhere(ctx.quietSlugs, now),
           {
             OR: [
               { lastMovementAt: { lt: idleBefore } },
@@ -1040,9 +1078,7 @@ export class LeadMonitoramentoService {
       where: {
         ...leadScope,
         perdidoAt: null,
-        ...(ctx.terminalSlugs.length > 0
-          ? { stage: { notIn: ctx.terminalSlugs } }
-          : {}),
+        ...isentoDeAtrasoWhere(ctx.quietSlugs, now),
         OR: [
           { prazoDueAt: { lte: now } },
           {
@@ -1138,9 +1174,7 @@ export class LeadMonitoramentoService {
         ...leadScope,
         perdidoAt: null,
         lastMovementAt: { lte: idleSince },
-        ...(ctx.terminalSlugs.length > 0
-          ? { stage: { notIn: ctx.terminalSlugs } }
-          : {}),
+        ...isentoDeAtrasoWhere(ctx.quietSlugs, now),
       },
       select: {
         id: true,
@@ -1351,6 +1385,76 @@ export class LeadMonitoramentoService {
     return active.map((u) => u.id);
   }
 
+  private leadEstaQuieto(
+    lead: Pick<
+      LeadTimingRow,
+      'stage' | 'documentacoes' | 'analise' | 'temAtividadeAgendada'
+    >,
+    ctx: FunilCtx,
+  ): boolean {
+    const etapa = ctx.etapasBySlug?.get(lead.stage);
+    return leadIsentoDeAtraso({
+      stage: lead.stage,
+      quietSlugs: ctx.quietSlugs ?? ctx.terminalSlugs ?? [],
+      aprovado:
+        etapa?.papel === FunilEtapaPapel.aprovado ||
+        isStatusAprovadoLead(
+          lead.documentacoes?.[0]?.status1,
+          lead.analise?.status,
+        ),
+      temAtividadeAgendada: lead.temAtividadeAgendada === true,
+    });
+  }
+
+  private async loadIsencaoAtraso(
+    tenantId: string,
+    leadIds: string[],
+    now: Date,
+  ): Promise<{
+    agendados: Set<string>;
+    documentacoes: Map<string, Array<{ status1: string | null }>>;
+    analises: Map<string, { status: string }>;
+  }> {
+    const agendados = new Set<string>();
+    const documentacoes = new Map<string, Array<{ status1: string | null }>>();
+    const analises = new Map<string, { status: string }>();
+    if (leadIds.length === 0) {
+      return { agendados, documentacoes, analises };
+    }
+
+    const [agendamentos, docs, analisesRows] = await Promise.all([
+      this.prisma.agendamento.findMany({
+        where: {
+          tenantId,
+          leadId: { in: leadIds },
+          ...atividadeAgendadaWhere(now),
+        },
+        select: { leadId: true },
+      }),
+      this.prisma.documentacao.findMany({
+        where: { tenantId, leadId: { in: leadIds } },
+        orderBy: { updatedAt: 'desc' },
+        select: { leadId: true, status1: true },
+      }),
+      this.prisma.analise.findMany({
+        where: { tenantId, leadId: { in: leadIds } },
+        select: { leadId: true, status: true },
+      }),
+    ]);
+
+    for (const row of agendamentos) {
+      if (row.leadId) agendados.add(row.leadId);
+    }
+    for (const row of docs) {
+      if (!row.leadId || documentacoes.has(row.leadId)) continue;
+      documentacoes.set(row.leadId, [{ status1: row.status1 }]);
+    }
+    for (const row of analisesRows) {
+      analises.set(row.leadId, { status: row.status });
+    }
+    return { agendados, documentacoes, analises };
+  }
+
   private async loadOverdueTarefas(
     tenantId: string,
     leadIds: string[],
@@ -1438,9 +1542,7 @@ export class LeadMonitoramentoService {
           is: {
             ...leadScope,
             perdidoAt: null,
-            ...(ctx.terminalSlugs.length > 0
-              ? { stage: { notIn: ctx.terminalSlugs } }
-              : {}),
+            ...isentoDeAtrasoWhere(ctx.quietSlugs, now),
           },
         },
       },
@@ -1536,8 +1638,9 @@ export class LeadMonitoramentoService {
     requester: AuthenticatedUser,
     now: Date,
   ): LeadMonitoramento {
-    const etapa = ctx.etapasBySlug.get(lead.stage) ?? null;
-    const terminal = isEtapaTerminal(etapa?.papel);
+    const etapa = ctx.etapasBySlug?.get(lead.stage) ?? null;
+    const terminal =
+      isEtapaTerminal(etapa?.papel) || this.leadEstaQuieto(lead, ctx);
     const enteredAt = lead.stageEnteredAt ?? lead.createdAt;
     const lastMovementAt = lead.lastMovementAt ?? lead.createdAt;
     const slaStart = this.slaAnchor(

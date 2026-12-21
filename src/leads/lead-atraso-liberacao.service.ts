@@ -7,7 +7,6 @@ import {
 import {
   AtrasoLiberacaoDestino,
   ContatoTipo,
-  FunilEtapaPapel,
   FunilTipo,
   NotificacaoTipo,
   Prisma,
@@ -21,6 +20,7 @@ import {
   isEtapaTerminal,
   prazoToMs,
 } from './monitoramento/prazo.util';
+import { isentoDeAtrasoWhere } from './lead-atraso.util';
 import { excludeVendaOuVgvWhere } from './lead-redistribuicao.util';
 
 const BATCH = 80;
@@ -216,9 +216,7 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
     );
     const ctx = await this.monitoramento.loadFunilContext(funil.tenantId);
     const nowMs = now.getTime();
-    const vendaSlugs = [...ctx.etapasBySlug.values()]
-      .filter((etapa) => etapa.papel === FunilEtapaPapel.venda)
-      .map((etapa) => etapa.slug);
+    const bloqueadosSlugs = ctx.redistribuicaoBloqueadaSlugs ?? [];
 
     let cursor: string | undefined;
     let released = 0;
@@ -232,7 +230,8 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
           perdidoAt: null,
           corretorId: { not: null },
           origemAtrasoLiberacao: null,
-          ...excludeVendaOuVgvWhere(vendaSlugs),
+          ...excludeVendaOuVgvWhere(bloqueadosSlugs),
+          ...isentoDeAtrasoWhere(ctx.quietSlugs, now),
         },
         select: {
           id: true,
@@ -255,7 +254,9 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
         if (
           !atrasoElegivelParaLiberacao({
             nowMs,
-            terminal: isEtapaTerminal(etapa?.papel),
+            terminal:
+              isEtapaTerminal(etapa?.papel) ||
+              (ctx.quietSlugs ?? []).includes(lead.stage),
             prazoDueAt: lead.prazoDueAt,
             lastMovementAt: lead.lastMovementAt,
             inatividadeMs: ctx.inatividadeMs,
@@ -284,7 +285,8 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
             corretorId: { not: null },
             origemAtrasoLiberacao: null,
             perdidoAt: null,
-            ...excludeVendaOuVgvWhere(vendaSlugs),
+            ...excludeVendaOuVgvWhere(bloqueadosSlugs),
+            ...isentoDeAtrasoWhere(ctx.quietSlugs, now),
           },
           data,
         });

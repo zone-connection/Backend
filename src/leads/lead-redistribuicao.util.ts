@@ -1,17 +1,19 @@
 import { Prisma } from '@prisma/client';
 
 export const LEAD_VENDA_OU_VGV_MESSAGE =
-  'Lead na etapa de venda não pode ser redistribuído.';
+  'Lead a partir da etapa de análise não pode ser redistribuído.';
 
-/** A etapa de venda do funil bloqueia. A ficha de documentação não entra nessa conta. */
+/** Análise em diante e venda ficam com o corretor. A ficha sozinha não entra nessa conta. */
 export function leadImpedeRedistribuicao(input: {
   stage: string;
-  vendaSlugs: readonly string[];
+  vendaSlugs?: readonly string[];
+  bloqueadosSlugs?: readonly string[];
 }): boolean {
-  return input.vendaSlugs.includes(input.stage);
+  const blocked = input.bloqueadosSlugs ?? input.vendaSlugs ?? [];
+  return blocked.includes(input.stage);
 }
 
-/** Exclui quem já está na etapa Venda do funil. */
+/** Exclui quem já está na etapa de análise ou depois, e a etapa de venda. */
 export function excludeVendaOuVgvWhere(
   vendaSlugs: readonly string[],
 ): Prisma.LeadWhereInput {

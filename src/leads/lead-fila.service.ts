@@ -8,6 +8,8 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import {
+  AgendamentoStatus,
+  AgendamentoTipo,
   ContatoTipo,
   FunilEtapaPapel,
   FunilTipo,
@@ -23,6 +25,10 @@ import { requireTenantId } from '../common/utils/tenant';
 import { LeadNotifyService } from '../lead-notify/lead-notify.service';
 import { whereNotRetrabalho } from '../equipes/lead-retrabalho.where';
 import { dadosAposRedistribuir, isOrigemRetrabalho } from './retrabalho-tag';
+import {
+  isStatusAprovadoLead,
+  slugsAPartirDeAnalise,
+} from './lead-atraso.util';
 import { registrarAtribuicoes } from './lead-atribuicao-historico';
 
 const ELEGIVEIS: Role[] = [Role.corretor, Role.gerente, Role.treinee];
@@ -971,6 +977,21 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
           lastTriagemAt: true,
           lastStageChangeAt: true,
           lastMovementAt: true,
+          analise: { select: { status: true } },
+          documentacoes: {
+            orderBy: { updatedAt: 'desc' },
+            take: 1,
+            select: { status1: true },
+          },
+          agendamentos: {
+            where: {
+              status: AgendamentoStatus.agendado,
+              tipo: { not: AgendamentoTipo.bloqueio },
+              OR: [{ startsAt: { gte: now } }, { endsAt: { gte: now } }],
+            },
+            select: { id: true },
+            take: 1,
+          },
         },
         take: 40,
         orderBy: { roletaPrazoAt: 'asc' },
@@ -980,11 +1001,27 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         ? await this.prisma.funilEtapa.findMany({
             where: { funilId: { in: funilIds }, active: true },
             orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
-            select: { funilId: true, slug: true, label: true, papel: true },
+            select: {
+              funilId: true,
+              slug: true,
+              label: true,
+              papel: true,
+              sortOrder: true,
+            },
           })
         : [];
       const primeira = new Map<string, string>();
       const perdidos = new Map<string, Set<string>>();
+      const protegidos = new Map<string, Set<string>>();
+      const etapasPorFunil = new Map<string, typeof etapas>();
+      for (const etapa of etapas) {
+        const list = etapasPorFunil.get(etapa.funilId) ?? [];
+        list.push(etapa);
+        etapasPorFunil.set(etapa.funilId, list);
+      }
+      for (const [funilId, lista] of etapasPorFunil) {
+        protegidos.set(funilId, new Set(slugsAPartirDeAnalise(lista)));
+      }
       for (const etapa of etapas) {
         if (!primeira.has(etapa.funilId)) {
           const inicial = etapas.find(
@@ -1012,7 +1049,15 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
         const perdeu =
           Boolean(lead.motivoPerda?.trim()) ||
           (perdidos.get(lead.funilId)?.has(lead.stage) ?? false);
+        const protegido =
+          (protegidos.get(lead.funilId)?.has(lead.stage) ?? false) ||
+          isStatusAprovadoLead(
+            lead.documentacoes[0]?.status1,
+            lead.analise?.status,
+          ) ||
+          lead.agendamentos.length > 0;
         const andou =
+          protegido ||
           perdeu ||
           lead.stage !== primeira.get(lead.funilId) ||
           houveMovimentoDepois(

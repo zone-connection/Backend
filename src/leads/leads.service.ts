@@ -126,7 +126,7 @@ export interface PaginatedLeads {
 /** Expõe Status 1/2 e VGV da ficha mais recente no root do lead. */
 function withDocumentacaoStatus<T extends LeadEntity>(
   lead: T,
-  vendaSlugs: readonly string[] = [],
+  bloqueadosSlugs: readonly string[] = [],
 ): T & {
   documentacaoStatus1: string | null;
   documentacaoStatus2: string | null;
@@ -141,7 +141,7 @@ function withDocumentacaoStatus<T extends LeadEntity>(
     documentacaoVgv: latest?.vgv ?? null,
     podeRedistribuir: !leadImpedeRedistribuicao({
       stage: lead.stage,
-      vendaSlugs,
+      bloqueadosSlugs,
     }),
   };
 }
@@ -1128,10 +1128,9 @@ export class LeadsService {
     }
     const tenantId = requireTenantId(requester);
     const scope = await this.teamScope.leadScope(requester);
-    const vendaSlugs = await this.funis.getSlugsByPapel(
-      tenantId,
-      FunilEtapaPapel.venda,
-    );
+    const bloqueadosSlugs = (
+      await this.monitoramento.loadFunilContext(tenantId)
+    ).redistribuicaoBloqueadaSlugs ?? [];
     const leads = await this.prisma.lead.findMany({
       where: {
         AND: [
@@ -1153,7 +1152,7 @@ export class LeadsService {
     const eligible = leads.filter(
       (lead) =>
         Boolean(lead.corretorId) &&
-        !leadImpedeRedistribuicao({ stage: lead.stage, vendaSlugs }),
+        !leadImpedeRedistribuicao({ stage: lead.stage, bloqueadosSlugs }),
     );
     const skipped = ids.length - eligible.length;
     if (eligible.length === 0) {
@@ -1418,9 +1417,7 @@ export class LeadsService {
         .map((row) => [row.leadId as string, row._count._all]),
     );
 
-    const vendaSlugs = [...monCtx.etapasBySlug.values()]
-      .filter((etapa) => etapa.papel === FunilEtapaPapel.venda)
-      .map((etapa) => etapa.slug);
+    const bloqueadosSlugs = monCtx.redistribuicaoBloqueadaSlugs ?? [];
 
     return {
       data: decorated.map((lead) => {
@@ -1436,7 +1433,7 @@ export class LeadsService {
           propostasCount: propostasPorLead.get(lead.id) ?? 0,
           podeRedistribuir: !leadImpedeRedistribuicao({
             stage: lead.stage,
-            vendaSlugs,
+            bloqueadosSlugs,
           }),
         };
       }),
@@ -1682,8 +1679,14 @@ export class LeadsService {
       this.prisma.lead.count({ where }),
     ]);
 
+    const bloqueadosSlugs = (
+      await this.monitoramento.loadFunilContext(tenantId)
+    ).redistribuicaoBloqueadaSlugs ?? [];
+
     return {
-      data: data.map((lead) => withDocumentacaoStatus(lead)),
+      data: data.map((lead) =>
+        withDocumentacaoStatus(lead, bloqueadosSlugs ?? []),
+      ),
       meta: {
         total,
         page,
@@ -2799,11 +2802,7 @@ export class LeadsService {
         ...(ctx.terminalSlugs.length > 0
           ? { stage: { notIn: ctx.terminalSlugs } }
           : {}),
-        ...excludeVendaOuVgvWhere(
-          [...ctx.etapasBySlug.values()]
-            .filter((etapa) => etapa.papel === FunilEtapaPapel.venda)
-            .map((etapa) => etapa.slug),
-        ),
+        ...excludeVendaOuVgvWhere(ctx.redistribuicaoBloqueadaSlugs ?? []),
       },
       select: leadSelect,
       orderBy: { lastMovementAt: 'asc' },
@@ -3118,10 +3117,9 @@ export class LeadsService {
   private async poolAdminWhere(
     tenantId: string,
   ): Promise<Prisma.LeadWhereInput> {
-    const vendaSlugs = await this.funis.getSlugsByPapel(
-      tenantId,
-      FunilEtapaPapel.venda,
-    );
+    const bloqueadosSlugs = (
+      await this.monitoramento.loadFunilContext(tenantId)
+    ).redistribuicaoBloqueadaSlugs ?? [];
     return {
       tenantId,
       tipo: ContatoTipo.lead,
@@ -3129,7 +3127,7 @@ export class LeadsService {
       perdidoAt: null,
       corretorId: null,
       equipeId: null,
-      ...excludeVendaOuVgvWhere(vendaSlugs),
+      ...excludeVendaOuVgvWhere(bloqueadosSlugs),
     };
   }
 
@@ -3154,17 +3152,16 @@ export class LeadsService {
     }>
   > {
     if (leadIds.length > 0) {
-      const vendaSlugs = await this.funis.getSlugsByPapel(
-        tenantId,
-        FunilEtapaPapel.venda,
-      );
+      const bloqueadosSlugs = (
+        await this.monitoramento.loadFunilContext(tenantId)
+      ).redistribuicaoBloqueadaSlugs ?? [];
       const found = await this.prisma.lead.findMany({
         where: {
           tenantId,
           id: { in: leadIds },
           tipo: ContatoTipo.lead,
           perdidoAt: null,
-          ...excludeVendaOuVgvWhere(vendaSlugs),
+          ...excludeVendaOuVgvWhere(bloqueadosSlugs),
         },
         select: {
           id: true,
@@ -3200,18 +3197,18 @@ export class LeadsService {
   }
 
   private async assertPodeRedistribuir(tenantId: string, leadId: string) {
-    const [lead, vendaSlugs] = await Promise.all([
+    const [lead, ctx] = await Promise.all([
       this.prisma.lead.findFirst({
         where: { id: leadId, tenantId },
         select: { stage: true },
       }),
-      this.funis.getSlugsByPapel(tenantId, FunilEtapaPapel.venda),
+      this.monitoramento.loadFunilContext(tenantId),
     ]);
     if (!lead) return;
     if (
       leadImpedeRedistribuicao({
         stage: lead.stage,
-        vendaSlugs,
+        bloqueadosSlugs: ctx.redistribuicaoBloqueadaSlugs ?? [],
       })
     ) {
       throw new BadRequestException(LEAD_VENDA_OU_VGV_MESSAGE);
@@ -4042,9 +4039,6 @@ export class LeadsService {
       orderBy: { updatedAt: 'desc' },
       select: { status1: true, status2: true, vgv: true },
     });
-    const vendaSlugs = [...ctx.etapasBySlug.values()]
-      .filter((etapa) => etapa.papel === FunilEtapaPapel.venda)
-      .map((etapa) => etapa.slug);
     return {
       ...decorated,
       documentacaoStatus1:
@@ -4054,7 +4048,7 @@ export class LeadsService {
       documentacaoVgv: latest?.vgv ?? fresh.documentacoes?.[0]?.vgv ?? null,
       podeRedistribuir: !leadImpedeRedistribuicao({
         stage: fresh.stage,
-        vendaSlugs,
+        bloqueadosSlugs: ctx.redistribuicaoBloqueadaSlugs ?? [],
       }),
     };
   }

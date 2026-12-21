@@ -13,10 +13,20 @@ describe('leadImpedeRedistribuicao', () => {
     );
   });
 
-  it('libera lead fora da etapa de venda', () => {
+  it('bloqueia etapa de análise e as seguintes', () => {
     assert.equal(
       leadImpedeRedistribuicao({
         stage: 'analise',
+        bloqueadosSlugs: ['analise', 'aprovado', 'venda'],
+      }),
+      true,
+    );
+  });
+
+  it('libera lead fora da etapa de venda', () => {
+    assert.equal(
+      leadImpedeRedistribuicao({
+        stage: 'novo',
         vendaSlugs: ['venda'],
       }),
       false,
