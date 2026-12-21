@@ -1,4 +1,4 @@
-import { IsString, IsUUID, MinLength } from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUUID, MinLength, ValidateIf } from 'class-validator';
 
 export class AbrirFichaGuiadaDto {
   @IsUUID()
@@ -8,13 +8,21 @@ export class AbrirFichaGuiadaDto {
   @MinLength(1)
   nome!: string;
 
-  @IsUUID()
-  construtoraId!: string;
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined && v !== '')
+  @IsUUID('4', { message: 'Construtora inválida.' })
+  construtoraId?: string | null;
 
-  @IsUUID()
-  empreendimentoId!: string;
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined && v !== '')
+  @IsUUID('4', { message: 'Empreendimento inválido.' })
+  empreendimentoId?: string | null;
 
   @IsString()
   @MinLength(1, { message: 'Informe a fonte.' })
   fonte!: string;
+
+  @IsOptional()
+  @IsIn(['lancamento', 'usado'], { message: 'Origem inválida.' })
+  origem?: 'lancamento' | 'usado';
 }

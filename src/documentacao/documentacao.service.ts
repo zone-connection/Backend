@@ -1017,14 +1017,15 @@ export class DocumentacaoService {
     return modules[FICHA_ANALISE_GUIADA_KEY] === true;
   }
 
-  /** Cria a ficha ao entrar na análise, com construtora e empreendimento obrigatórios. */
+  /** Cria a ficha ao entrar na análise. Usado dispensa construtora e empreendimento. */
   async abrirFichaGuiada(
     dto: {
       leadId: string;
-      construtoraId: string;
-      empreendimentoId: string;
+      construtoraId?: string | null;
+      empreendimentoId?: string | null;
       nome: string;
       fonte: string;
+      origem?: 'lancamento' | 'usado';
     },
     requester: AuthenticatedUser,
   ) {
@@ -1033,12 +1034,21 @@ export class DocumentacaoService {
         'A ficha guiada na análise não está ativa nesta imobiliária.',
       );
     }
-    if (!dto.construtoraId || !dto.empreendimentoId || !dto.fonte?.trim()) {
+    const usado = dto.origem === 'usado';
+    if (!dto.fonte?.trim()) {
+      throw new BadRequestException('Informe a fonte.');
+    }
+    if (!usado && (!dto.construtoraId || !dto.empreendimentoId)) {
       throw new BadRequestException(
         'Informe a construtora, o empreendimento e a fonte.',
       );
     }
     const tenantId = requireTenantId(requester);
+    const origem = usado ? 'usado' : 'lancamento';
+    const construtoraId = usado ? dto.construtoraId || null : dto.construtoraId!;
+    const empreendimentoId = usado
+      ? dto.empreendimentoId || null
+      : dto.empreendimentoId!;
     const existing = await this.prisma.documentacao.findFirst({
       where: { tenantId, leadId: dto.leadId },
       select: { id: true, autorId: true },
@@ -1052,9 +1062,10 @@ export class DocumentacaoService {
       return this.update(
         existing.id,
         {
-          construtoraId: dto.construtoraId,
-          empreendimentoId: dto.empreendimentoId,
+          construtoraId,
+          empreendimentoId,
           fonte: dto.fonte.trim(),
+          origem,
         },
         requester,
       );
@@ -1063,9 +1074,10 @@ export class DocumentacaoService {
       {
         leadId: dto.leadId,
         nome: dto.nome,
-        construtoraId: dto.construtoraId,
-        empreendimentoId: dto.empreendimentoId,
+        construtoraId,
+        empreendimentoId,
         fonte: dto.fonte.trim(),
+        origem,
         status1: 'Em análise',
         status2: 'Andamento',
         corretorId:
