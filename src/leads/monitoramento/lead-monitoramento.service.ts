@@ -529,7 +529,7 @@ export class LeadMonitoramentoService {
     const tenantId = requireTenantId(requester);
     const ids = leads.map((lead) => lead.id);
     const [isencao, byLead] = await Promise.all([
-      this.loadIsencaoAtraso(tenantId, ids, now),
+      this.loadIsencaoAtraso(tenantId, ids),
       this.loadOverdueTarefas(tenantId, ids, now),
     ]);
     const decorated = this.decorateLeads(
@@ -1409,7 +1409,6 @@ export class LeadMonitoramentoService {
   private async loadIsencaoAtraso(
     tenantId: string,
     leadIds: string[],
-    now: Date,
   ): Promise<{
     agendados: Set<string>;
     documentacoes: Map<string, Array<{ status1: string | null }>>;
@@ -1427,7 +1426,7 @@ export class LeadMonitoramentoService {
         where: {
           tenantId,
           leadId: { in: leadIds },
-          ...atividadeAgendadaWhere(now),
+          ...atividadeAgendadaWhere(),
         },
         select: { leadId: true },
       }),

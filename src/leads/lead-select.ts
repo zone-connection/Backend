@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { AgendamentoStatus, AgendamentoTipo, Prisma } from '@prisma/client';
 
 /** Campos de lead retornados pela API, incluindo o corretor dono (id + nome). */
 export const leadSelect = {
@@ -99,6 +99,14 @@ export const leadSelect = {
       vgv: true,
       updatedAt: true,
     },
+  },
+  agendamentos: {
+    where: {
+      status: AgendamentoStatus.agendado,
+      tipo: { not: AgendamentoTipo.bloqueio },
+    },
+    select: { id: true },
+    take: 1,
   },
   perdidoAt: true,
   motivoPerda: true,

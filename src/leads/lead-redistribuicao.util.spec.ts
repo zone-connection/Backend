@@ -32,4 +32,15 @@ describe('leadImpedeRedistribuicao', () => {
       false,
     );
   });
+
+  it('bloqueia lead com agendamento aberto', () => {
+    assert.equal(
+      leadImpedeRedistribuicao({
+        stage: 'novo',
+        vendaSlugs: ['venda'],
+        temAgendamentoAberto: true,
+      }),
+      true,
+    );
+  });
 });

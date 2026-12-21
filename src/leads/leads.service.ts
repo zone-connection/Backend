@@ -8,6 +8,8 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
+  AgendamentoStatus,
+  AgendamentoTipo,
   ContatoTipo,
   CatalogType,
   FunilEtapaPapel,
@@ -142,6 +144,7 @@ function withDocumentacaoStatus<T extends LeadEntity>(
     podeRedistribuir: !leadImpedeRedistribuicao({
       stage: lead.stage,
       bloqueadosSlugs,
+      temAgendamentoAberto: (lead.agendamentos?.length ?? 0) > 0,
     }),
   };
 }
@@ -1147,12 +1150,24 @@ export class LeadsService {
         stage: true,
         corretorId: true,
         equipeId: true,
+        agendamentos: {
+          where: {
+            status: AgendamentoStatus.agendado,
+            tipo: { not: AgendamentoTipo.bloqueio },
+          },
+          select: { id: true },
+          take: 1,
+        },
       },
     });
     const eligible = leads.filter(
       (lead) =>
         Boolean(lead.corretorId) &&
-        !leadImpedeRedistribuicao({ stage: lead.stage, bloqueadosSlugs }),
+        !leadImpedeRedistribuicao({
+          stage: lead.stage,
+          bloqueadosSlugs,
+          temAgendamentoAberto: lead.agendamentos.length > 0,
+        }),
     );
     const skipped = ids.length - eligible.length;
     if (eligible.length === 0) {
@@ -1434,6 +1449,7 @@ export class LeadsService {
           podeRedistribuir: !leadImpedeRedistribuicao({
             stage: lead.stage,
             bloqueadosSlugs,
+            temAgendamentoAberto: (lead.agendamentos?.length ?? 0) > 0,
           }),
         };
       }),
@@ -3200,7 +3216,17 @@ export class LeadsService {
     const [lead, ctx] = await Promise.all([
       this.prisma.lead.findFirst({
         where: { id: leadId, tenantId },
-        select: { stage: true },
+        select: {
+          stage: true,
+          agendamentos: {
+            where: {
+              status: AgendamentoStatus.agendado,
+              tipo: { not: AgendamentoTipo.bloqueio },
+            },
+            select: { id: true },
+            take: 1,
+          },
+        },
       }),
       this.monitoramento.loadFunilContext(tenantId),
     ]);
@@ -3209,6 +3235,7 @@ export class LeadsService {
       leadImpedeRedistribuicao({
         stage: lead.stage,
         bloqueadosSlugs: ctx.redistribuicaoBloqueadaSlugs ?? [],
+        temAgendamentoAberto: lead.agendamentos.length > 0,
       })
     ) {
       throw new BadRequestException(LEAD_VENDA_OU_VGV_MESSAGE);
@@ -4049,6 +4076,7 @@ export class LeadsService {
       podeRedistribuir: !leadImpedeRedistribuicao({
         stage: fresh.stage,
         bloqueadosSlugs: ctx.redistribuicaoBloqueadaSlugs ?? [],
+        temAgendamentoAberto: (fresh.agendamentos?.length ?? 0) > 0,
       }),
     };
   }

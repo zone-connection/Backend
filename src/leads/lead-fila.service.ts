@@ -987,7 +987,6 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
             where: {
               status: AgendamentoStatus.agendado,
               tipo: { not: AgendamentoTipo.bloqueio },
-              OR: [{ startsAt: { gte: now } }, { endsAt: { gte: now } }],
             },
             select: { id: true },
             take: 1,

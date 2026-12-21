@@ -88,13 +88,11 @@ export function slugsPapelAprovado(
     .map((etapa) => etapa.slug);
 }
 
-export function atividadeAgendadaWhere(
-  now: Date,
-): Prisma.AgendamentoWhereInput {
+/** Qualquer compromisso ainda aberto no lead, mesmo com horário já passado. */
+export function atividadeAgendadaWhere(): Prisma.AgendamentoWhereInput {
   return {
     status: AgendamentoStatus.agendado,
     tipo: { not: AgendamentoTipo.bloqueio },
-    OR: [{ startsAt: { gte: now } }, { endsAt: { gte: now } }],
   };
 }
 
@@ -123,15 +121,15 @@ export function leadIsentoDeAtraso(input: {
   return false;
 }
 
-/** Fora do atraso: etapa a partir de análise, aprovado ou lembrete ainda no prazo. */
+/** Fora do atraso: etapa a partir de análise, aprovado ou qualquer agendamento aberto. */
 export function isentoDeAtrasoWhere(
   quietSlugs: readonly string[] | undefined,
-  now: Date,
+  _now?: Date,
 ): Prisma.LeadWhereInput {
   const slugs = quietSlugs ?? [];
   const clauses: Prisma.LeadWhereInput[] = [
     leadAprovadoWhere(),
-    { agendamentos: { some: atividadeAgendadaWhere(now) } },
+    { agendamentos: { some: atividadeAgendadaWhere() } },
   ];
   if (slugs.length > 0) {
     clauses.unshift({ stage: { in: [...slugs] } });

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { FunilEtapaPapel } from '@prisma/client';
+import { AgendamentoStatus, AgendamentoTipo } from '@prisma/client';
 import {
+  atividadeAgendadaWhere,
   isEtapaAnalise,
   leadIsentoDeAtraso,
   slugsAPartirDeAnalise,
@@ -78,7 +80,7 @@ describe('leadIsentoDeAtraso', () => {
     );
   });
 
-  it('isenta lead com lembrete agendado', () => {
+  it('isenta lead com agendamento, mesmo depois do horário', () => {
     assert.equal(
       leadIsentoDeAtraso({
         stage: 'novo',
@@ -97,6 +99,15 @@ describe('leadIsentoDeAtraso', () => {
       }),
       false,
     );
+  });
+});
+
+describe('atividadeAgendadaWhere', () => {
+  it('considera qualquer agendamento aberto, sem filtrar pelo horário', () => {
+    assert.deepEqual(atividadeAgendadaWhere(), {
+      status: AgendamentoStatus.agendado,
+      tipo: { not: AgendamentoTipo.bloqueio },
+    });
   });
 });
 
