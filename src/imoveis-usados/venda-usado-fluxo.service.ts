@@ -42,14 +42,23 @@ const visitaInclude = {
 } as const;
 
 function fichaProposta(
-  value?: Record<string, string>,
+  value?: Record<string, unknown>,
 ): Prisma.InputJsonValue | undefined {
   if (!value) return undefined;
   const out: Record<string, string> = {};
   for (const [key, item] of Object.entries(value)) {
+    const chave = key.slice(0, 40);
+    if (typeof item === 'boolean') {
+      if (item) out[chave] = '1';
+      continue;
+    }
+    if (typeof item === 'number' && Number.isFinite(item)) {
+      out[chave] = String(item).slice(0, 500);
+      continue;
+    }
     if (typeof item !== 'string') continue;
     const texto = item.trim().slice(0, 500);
-    if (texto) out[key.slice(0, 40)] = texto;
+    if (texto) out[chave] = texto;
   }
   return Object.keys(out).length ? out : undefined;
 }

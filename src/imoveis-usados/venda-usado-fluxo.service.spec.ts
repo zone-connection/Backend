@@ -194,6 +194,72 @@ describe('VendaUsadoFluxoService — propostas', () => {
     );
   });
 
+  it('guarda despesas da proposta de usado, inclusive gratuito', async () => {
+    let fichaSalva: unknown;
+    const service = new VendaUsadoFluxoService({
+      interessadoUsado: {
+        findFirst: async () => ({ id: 'n1', nome: 'João' }),
+      },
+      user: {
+        findFirst: async () => ({ id: 'u1' }),
+      },
+      $transaction: async (fn: (tx: unknown) => Promise<string>) =>
+        fn({
+          vendaUsadoProposta: {
+            create: async ({ data }: { data: { ficha: unknown } }) => {
+              fichaSalva = data.ficha;
+              return { id: 'p1' };
+            },
+          },
+          vendaUsadoNegociacao: {
+            create: async () => ({ id: 'neg1' }),
+          },
+          vendaUsadoNegociacaoMovimento: {
+            create: async () => ({ id: 'm1' }),
+          },
+        }),
+      vendaUsadoProposta: {
+        findFirst: async () => ({
+          id: 'p1',
+          valor: 470000,
+          entrada: null,
+          valorFinanciamento: null,
+          ficha: fichaSalva,
+          interessado: { id: 'n1', nome: 'João' },
+          responsavel: { id: 'u1', name: 'Maria' },
+          negociacao: null,
+        }),
+      },
+    } as never);
+
+    await service.createProposta(
+      null,
+      {
+        interessadoId: 'n1',
+        responsavelId: 'u1',
+        valor: 470000,
+        ficha: {
+          escritura: '1.200,00',
+          escrituraGratis: true,
+          itbi: '8.000,00',
+          registro: '',
+          taxaEngenhariaGratis: '1',
+          tac: '2.500,00',
+          tacGratis: false,
+        },
+      },
+      user(),
+    );
+
+    assert.deepEqual(fichaSalva, {
+      escritura: '1.200,00',
+      escrituraGratis: '1',
+      itbi: '8.000,00',
+      taxaEngenhariaGratis: '1',
+      tac: '2.500,00',
+    });
+  });
+
   it('recusa proposta em imóvel indisponível', async () => {
     const service = new VendaUsadoFluxoService({
       vendaUsado: {
