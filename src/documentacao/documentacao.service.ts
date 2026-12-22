@@ -343,10 +343,23 @@ export class DocumentacaoService {
 
   async create(dto: CreateDocumentacaoDto, requester: AuthenticatedUser) {
     const guided = await this.fichaGuiadaAtiva(requester);
+    const criarLiberado = hasModuleVerb(
+      requester.role,
+      requester.permissions,
+      'documentacao',
+      'create',
+    );
+    const criarExplicito =
+      requester.permissions?.actions?.['documentacao.create'] === true;
+    if (!guided && !criarLiberado) {
+      throw new ForbiddenException(
+        'Você não tem permissão para cadastrar documentação.',
+      );
+    }
     if (
       requester.role === Role.corretor &&
       !guided &&
-      !hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'create')
+      !criarExplicito
     ) {
       throw new ForbiddenException(
         'Corretores não cadastram documentação. Encaminhe o lead para análise.',
@@ -678,18 +691,22 @@ export class DocumentacaoService {
 
     await this.assertCanView(id, tenantId, requester);
     const guided = await this.fichaGuiadaAtiva(requester);
-    const porPermissao = hasModuleVerb(
-      requester.role,
-      requester.permissions,
-      'documentacao',
-      'edit',
-    );
-    const allowed =
-      requester.role === Role.admin ||
-      requester.role === Role.analista ||
-      requester.role === Role.gerente ||
-      porPermissao ||
-      (guided && existing.autorId === requester.id);
+    const porPermissao =
+      hasModuleVerb(
+        requester.role,
+        requester.permissions,
+        'documentacao',
+        'edit',
+      ) ||
+      hasModuleVerb(requester.role, requester.permissions, 'vendas', 'edit');
+    const editarExplicito =
+      requester.permissions?.actions?.['documentacao.edit'] === true ||
+      requester.permissions?.actions?.['vendas.edit'] === true;
+    const allowed = guided
+      ? requester.role === Role.super_admin ||
+        existing.autorId === requester.id ||
+        editarExplicito
+      : requester.role === Role.super_admin || porPermissao;
     if (!allowed) {
       throw new ForbiddenException(
         guided
@@ -1226,11 +1243,9 @@ export class DocumentacaoService {
     return saved;
   }
 
-  /** Admin e analista, ou quem recebeu a ação Excluir em Documentação. */
   private canDeleteDocumentacao(requester: AuthenticatedUser): boolean {
     return (
-      requester.role === Role.admin ||
-      requester.role === Role.analista ||
+      requester.role === Role.super_admin ||
       hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'delete')
     );
   }

@@ -10,6 +10,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TeamScopeService } from "../equipes/team-scope.service";
 import { AuthenticatedUser } from "../common/types/authenticated-user";
 import { requireTenantId } from "../common/utils/tenant";
+import { requesterHasModuleVerb } from "../common/utils/user-permissions";
 import { applyPlanoModules } from "../tenants/tenant-plan";
 import { prismaTableOrderBy } from "../common/utils/table-sort";
 import { CreatePropostaDto } from "./dto/create-proposta.dto";
@@ -369,6 +370,9 @@ export class PropostasService {
 
   async create(dto: CreatePropostaDto, requester: AuthenticatedUser) {
     await this.assertModuloPropostas(requester);
+    if (!requesterHasModuleVerb(requester, "propostas", "create")) {
+      throw new ForbiddenException("Você não tem permissão para criar propostas.");
+    }
     const tenantId = requireTenantId(requester);
     const individual = this.isPropostaIndividual(requester.role);
 
@@ -481,6 +485,9 @@ export class PropostasService {
     dto: UpdatePropostaDto,
     requester: AuthenticatedUser,
   ) {
+    if (!requesterHasModuleVerb(requester, "propostas", "edit")) {
+      throw new ForbiddenException("Você não tem permissão para editar propostas.");
+    }
     const tenantId = requireTenantId(requester);
     const existing = await this.prisma.proposta.findFirst({
       where: { id, tenantId },
@@ -691,6 +698,9 @@ export class PropostasService {
   }
 
   async remove(id: string, requester: AuthenticatedUser) {
+    if (!requesterHasModuleVerb(requester, "propostas", "delete")) {
+      throw new ForbiddenException("Você não tem permissão para excluir propostas.");
+    }
     const tenantId = requireTenantId(requester);
     const existing = await this.prisma.proposta.findFirst({
       where: { id, tenantId },

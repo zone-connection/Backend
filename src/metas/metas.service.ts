@@ -23,6 +23,7 @@ import {
 } from '../common/utils/documentacao-status';
 import { requireTenantId, isPlatformAdmin } from '../common/utils/tenant';
 import { isCorretorLike } from '../common/utils/roles';
+import { requesterHasModuleVerb } from '../common/utils/user-permissions';
 import { TeamScopeService } from '../equipes/team-scope.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { contarVisitasEReunioes } from './visitas-reunioes';
@@ -449,6 +450,10 @@ export class MetasService {
     const tenantId = requireTenantId(requester);
     const escopo = (dto.escopo as MetaEscopo | undefined) ?? MetaEscopo.corretor;
 
+    if (!requesterHasModuleVerb(requester, 'metas', 'create')) {
+      throw new ForbiddenException('Você não tem permissão para criar metas.');
+    }
+
     if (isPlatformAdmin(requester)) {
       return {
         escopo: MetaEscopo.imobiliaria,
@@ -506,9 +511,12 @@ export class MetasService {
       };
     }
 
-    if (String(requester.role) !== Role.admin) {
+    if (
+      String(requester.role) !== Role.admin &&
+      !requesterHasModuleVerb(requester, 'metas', 'create')
+    ) {
       throw new ForbiddenException(
-        'Somente administradores, gerentes e corretores criam metas.',
+        'Você não tem permissão para criar metas.',
       );
     }
 
@@ -598,6 +606,10 @@ export class MetasService {
       return meta;
     }
 
+    if (!requesterHasModuleVerb(requester, 'metas', 'edit')) {
+      throw new ForbiddenException('Você não tem permissão para editar metas.');
+    }
+
     if (
       String(requester.role) === Role.admin &&
       meta.origem === MetaOrigem.admin
@@ -620,6 +632,13 @@ export class MetasService {
       (await this.teamScope.canAccessCorretor(requester, meta.corretorId));
 
     if (!podeEditarPessoal && !podeEditarAtribuida) {
+      if (
+        requesterHasModuleVerb(requester, 'metas', 'edit') &&
+        !isCorretorLike(requester.role) &&
+        requester.role !== Role.gerente
+      ) {
+        return meta;
+      }
       throw new ForbiddenException('Você não pode alterar esta meta.');
     }
     return meta;

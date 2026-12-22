@@ -8,6 +8,7 @@ import { Prisma, Role, CatalogType } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuthenticatedUser } from "../common/types/authenticated-user";
 import { requireTenantId } from "../common/utils/tenant";
+import { requesterHasModuleVerb } from "../common/utils/user-permissions";
 import { prismaTableOrderBy } from "../common/utils/table-sort";
 import {
   isStatusVendido,
@@ -716,37 +717,25 @@ export class ConstrutorasService {
   }
 
   private assertCanDelete(requester: AuthenticatedUser) {
-    if (requester.role !== Role.admin && requester.role !== Role.treinee) {
+    if (!requesterHasModuleVerb(requester, "construtoras", "delete")) {
       throw new ForbiddenException(
-        "Apenas administradores e treinees podem remover construtoras.",
+        "Você não tem permissão para remover construtoras.",
       );
     }
   }
 
   private assertCanManage(requester: AuthenticatedUser) {
-    if (
-      requester.role !== Role.admin &&
-      requester.role !== Role.gerente &&
-      requester.role !== Role.analista &&
-      requester.role !== Role.treinee &&
-      requester.role !== Role.corretor
-    ) {
+    if (!requesterHasModuleVerb(requester, "construtoras", "edit")) {
       throw new ForbiddenException(
-        "Apenas administradores, gerentes, analistas, treinees e corretores podem editar construtoras.",
+        "Você não tem permissão para editar construtoras.",
       );
     }
   }
 
   private assertCanCreate(requester: AuthenticatedUser) {
-    if (
-      requester.role !== Role.admin &&
-      requester.role !== Role.gerente &&
-      requester.role !== Role.analista &&
-      requester.role !== Role.treinee &&
-      requester.role !== Role.corretor
-    ) {
+    if (!requesterHasModuleVerb(requester, "construtoras", "create")) {
       throw new ForbiddenException(
-        "Apenas administradores, gerentes, analistas, treinees e corretores podem cadastrar construtoras.",
+        "Você não tem permissão para cadastrar construtoras.",
       );
     }
   }

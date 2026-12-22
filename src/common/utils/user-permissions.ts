@@ -719,6 +719,15 @@ export function hasModuleVerb(
   return stored?.modules?.[moduleKey] === true;
 }
 
+export function requesterHasModuleVerb(
+  requester: { role: Role; permissions?: UserPermissions | null },
+  moduleKey: string,
+  verb: HttpPermissionVerb,
+): boolean {
+  if (requester.role === Role.super_admin) return true;
+  return hasModuleVerb(requester.role, requester.permissions, moduleKey, verb);
+}
+
 export function isSensitiveApiWrite(rawPath: string, method: string): boolean {
   const verb = method.toUpperCase();
   if (verb === 'GET' || verb === 'HEAD' || verb === 'OPTIONS') return false;

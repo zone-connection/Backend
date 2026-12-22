@@ -4,10 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, Role } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
+import { requesterHasModuleVerb } from '../common/utils/user-permissions';
 import { MediaService } from '../media/media.service';
 import { CreateTreinamentoSecaoDto } from './dto/create-secao.dto';
 import { UpdateTreinamentoSecaoDto } from './dto/update-secao.dto';
@@ -313,14 +314,11 @@ export class TreinamentoService {
 
   private assertCanManage(requester: AuthenticatedUser) {
     if (
-      requester.role !== Role.super_admin &&
-      requester.role !== Role.admin &&
-      requester.role !== Role.gerente &&
-      requester.role !== Role.analista &&
-      requester.role !== Role.treinee
+      !requesterHasModuleVerb(requester, 'treinamento', 'create') &&
+      !requesterHasModuleVerb(requester, 'treinamento', 'edit')
     ) {
       throw new ForbiddenException(
-        'Apenas admin, gerente, analista e treinee podem cadastrar o treinamento.',
+        'Você não tem permissão para alterar o treinamento.',
       );
     }
   }

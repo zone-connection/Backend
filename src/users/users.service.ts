@@ -31,7 +31,10 @@ import {
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
 import { isCorretorLike } from '../common/utils/roles';
-import { hasUserModule } from '../common/utils/user-permissions';
+import {
+  hasUserModule,
+  requesterHasModuleVerb,
+} from '../common/utils/user-permissions';
 import { prismaTableOrderBy } from '../common/utils/table-sort';
 import { publicUserSelect, PublicUser } from '../common/utils/user-select';
 import { nextUserCodigo } from '../common/utils/user-codigo';
@@ -331,6 +334,12 @@ export class UsersService {
 
   private assertCanCreateRole(requester: AuthenticatedUser, role: Role) {
     if (requester.role === Role.admin) return;
+    if (role === Role.admin) {
+      throw new ForbiddenException(
+        'Somente administradores podem cadastrar outro administrador.',
+      );
+    }
+    if (requesterHasModuleVerb(requester, 'usuarios', 'create')) return;
 
     if (
       (requester.role === Role.gerente ||
@@ -592,6 +601,17 @@ export class UsersService {
 
     const tenantId = requireTenantId(requester);
     await this.ensureExists(id, tenantId);
+    if (
+      requester.role !== Role.admin &&
+      !requesterHasModuleVerb(requester, 'usuarios', 'edit')
+    ) {
+      throw new ForbiddenException('Você não tem permissão para editar usuários.');
+    }
+    if (dto.permissions !== undefined && requester.role !== Role.admin) {
+      throw new ForbiddenException(
+        'Apenas administradores alteram as permissões.',
+      );
+    }
 
     const email = dto.email?.toLowerCase().trim();
     if (email) {
@@ -812,6 +832,12 @@ export class UsersService {
     }
 
     const tenantId = requireTenantId(requester);
+    if (
+      requester.role !== Role.admin &&
+      !requesterHasModuleVerb(requester, 'usuarios', 'edit')
+    ) {
+      throw new ForbiddenException('Você não tem permissão para editar usuários.');
+    }
     if (id === requester.id && status === UserStatus.inativo) {
       throw new ForbiddenException('Você não pode inativar a própria conta.');
     }
@@ -1260,6 +1286,14 @@ export class UsersService {
     user: PublicUser,
   ): Promise<void> {
     if (requester.role === Role.admin) return;
+    if (requesterHasModuleVerb(requester, 'usuarios', 'delete')) {
+      if (user.role === Role.admin) {
+        throw new ForbiddenException(
+          'Somente administradores podem excluir outro administrador.',
+        );
+      }
+      return;
+    }
 
     if (requester.role !== Role.gerente) {
       throw new ForbiddenException('Acesso negado.');

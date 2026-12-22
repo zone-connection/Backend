@@ -7,6 +7,7 @@ import {
   hasAnyUserModule,
   hasUserAction,
   hasModuleVerb,
+  requesterHasModuleVerb,
   hasUserModule,
   isSensitiveApiWrite,
   moduleGrantedBeyondRole,
@@ -252,6 +253,40 @@ describe('permissões por usuário', () => {
     const extra = { modules: { financeiro: true }, actions: {} };
     assert.equal(hasModuleVerb(Role.corretor, extra, 'financeiro', 'create'), true);
     assert.equal(hasModuleVerb(Role.corretor, extra, 'financeiro', 'delete'), true);
+  });
+
+  it('imóveis liberados no perfil liberam criar, editar e excluir', () => {
+    const liberado = {
+      modules: { imoveis: true },
+      actions: {
+        'imoveis.view': true,
+        'imoveis.create': true,
+        'imoveis.edit': true,
+        'imoveis.delete': true,
+      },
+    };
+    const corretor = { role: Role.corretor, permissions: liberado };
+    assert.equal(requesterHasModuleVerb(corretor, 'imoveis', 'create'), true);
+    assert.equal(requesterHasModuleVerb(corretor, 'imoveis', 'edit'), true);
+    assert.equal(requesterHasModuleVerb(corretor, 'imoveis', 'delete'), true);
+    assert.equal(
+      requesterHasModuleVerb(
+        {
+          role: Role.corretor,
+          permissions: {
+            modules: { imoveis: true },
+            actions: { 'imoveis.delete': false },
+          },
+        },
+        'imoveis',
+        'delete',
+      ),
+      false,
+    );
+    assert.equal(
+      requesterHasModuleVerb({ role: Role.corretor, permissions: null }, 'imoveis', 'delete'),
+      false,
+    );
   });
 
   it('financeiro.create false bloqueia o administrador', () => {

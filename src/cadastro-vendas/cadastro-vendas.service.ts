@@ -7,6 +7,7 @@ import { Prisma, Role, TenantPlano, UserStatus } from '@prisma/client';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
 import { isCorretorLike } from '../common/utils/roles';
+import { requesterHasModuleVerb } from '../common/utils/user-permissions';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateCadastroVendaDto,
@@ -152,7 +153,11 @@ export class CadastroVendasService {
     requester: AuthenticatedUser,
     row: { autorId: string; corretorId: string | null },
   ) {
-    if (requester.role === Role.admin || requester.role === Role.gerente) {
+    if (
+      requester.role === Role.admin ||
+      requester.role === Role.gerente ||
+      requesterHasModuleVerb(requester, 'vendas', 'edit')
+    ) {
       return;
     }
     if (

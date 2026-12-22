@@ -166,6 +166,35 @@ describe('RolesGuard + módulos concedidos', () => {
     );
   });
 
+  it('corretor com Imóveis liberado cria, edita e exclui empreendimento', () => {
+    const liberado = {
+      modules: { imoveis: true },
+      actions: {
+        'imoveis.view': true,
+        'imoveis.create': true,
+        'imoveis.edit': true,
+        'imoveis.delete': true,
+      },
+    };
+    const createRoles = [Role.admin, Role.gerente, Role.analista, Role.treinee];
+    const deleteRoles = [Role.admin, Role.analista, Role.treinee];
+    assert.equal(
+      wouldAllow(Role.corretor, createRoles, '/empreendimentos', 'POST', liberado),
+      true,
+    );
+    assert.equal(
+      wouldAllow(Role.corretor, deleteRoles, '/empreendimentos/abc', 'DELETE', liberado),
+      true,
+    );
+    assert.equal(
+      wouldAllow(Role.corretor, deleteRoles, '/empreendimentos/abc', 'DELETE', {
+        modules: { imoveis: true },
+        actions: { 'imoveis.delete': false },
+      }),
+      false,
+    );
+  });
+
   it('corretor só com visualizar não cria lead', () => {
     assert.equal(
       wouldAllow(Role.corretor, [Role.admin, Role.corretor], '/leads', 'POST', {
