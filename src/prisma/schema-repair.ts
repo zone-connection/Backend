@@ -421,6 +421,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     );
   }
   try {
+    await ensureComissaoParcelasSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o parcelamento da comissão.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
     await ensureLeadAtribuicaoSchema(prisma);
   } catch (err) {
     logger.error(
@@ -883,6 +891,53 @@ export async function ensureComissaoIssSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(`
     CREATE INDEX IF NOT EXISTS "financeiro_notas_fiscais_tenantId_idx"
       ON "financeiro_notas_fiscais"("tenantId")
+  `);
+}
+
+export async function ensureComissaoParcelasSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "financeiro_comissao_parcelas" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "comissaoId" TEXT NOT NULL,
+      "numero" INTEGER NOT NULL,
+      "percentual" DECIMAL(7, 4) NOT NULL,
+      "valor" DECIMAL(18, 2) NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "financeiro_comissao_parcelas_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "financeiro_comissao_parcelas_comissaoId_numero_key"
+      ON "financeiro_comissao_parcelas"("comissaoId", "numero")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "financeiro_comissao_parcelas_tenantId_idx"
+      ON "financeiro_comissao_parcelas"("tenantId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "financeiro_comissao_parcelas_comissaoId_idx"
+      ON "financeiro_comissao_parcelas"("comissaoId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DROP INDEX IF EXISTS "financeiro_titulos_comissaoId_comissaoPapel_key"
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "financeiro_titulos_comissaoId_comissaoPapel_parcela_key"
+      ON "financeiro_titulos"("comissaoId", "comissaoPapel", "parcela")
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "financeiro_comissao_parcelas"
+      ADD COLUMN IF NOT EXISTS "percentualImobiliaria" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualIss" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualTributos" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualCorretor" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualGerente" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualCaixa" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualSocios" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "valorCaixa" DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "valorSocios" DECIMAL(18, 2) NOT NULL DEFAULT 0
   `);
 }
 

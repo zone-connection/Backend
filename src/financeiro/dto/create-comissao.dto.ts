@@ -1,7 +1,10 @@
 import { FinanceiroComissaoStatus } from '@prisma/client';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsDateString,
   IsEnum,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -9,8 +12,11 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { MAX_PARCELAS_COMISSAO } from '../comissao-parcelas.util';
+import { ParcelaComissaoDto } from './parcelas-comissao.dto';
 import { PremiacaoComissaoDto } from './premiacao-comissao.dto';
 
 export class CreateComissaoDto extends PremiacaoComissaoDto {
@@ -76,4 +82,18 @@ export class CreateComissaoDto extends PremiacaoComissaoDto {
   @IsOptional()
   @IsUUID()
   notaFiscalId?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_PARCELAS_COMISSAO)
+  quantidadeParcelas?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_PARCELAS_COMISSAO)
+  @ValidateNested({ each: true })
+  @Type(() => ParcelaComissaoDto)
+  parcelas?: ParcelaComissaoDto[];
 }

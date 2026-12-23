@@ -1,0 +1,122 @@
+export type ParcelaRecebimentoInput = {
+  percentual: number;
+};
+
+export type ParcelaRecebimento = {
+  numero: number;
+  percentual: number;
+  valor: number;
+};
+
+export const MAX_PARCELAS_COMISSAO = 60;
+
+function roundMoney(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+function roundPercent(value: number) {
+  return Math.round(value * 10000) / 10000;
+}
+
+export function percentuaisIguaisParcelas(quantidade: number): number[] {
+  const qtd = Math.max(1, Math.floor(quantidade) || 1);
+  if (qtd === 1) return [100];
+  const base = Math.floor((10000 / qtd)) / 100;
+  const percentuais = Array.from({ length: qtd }, () => base);
+  const somaParcial = roundPercent(base * (qtd - 1));
+  percentuais[qtd - 1] = roundPercent(100 - somaParcial);
+  return percentuais;
+}
+
+export function valoresDasParcelas(
+  total: number,
+  percentuais: number[],
+): number[] {
+  if (percentuais.length === 0) return [];
+  const valores = percentuais.map((percentual) =>
+    roundMoney((total * percentual) / 100),
+  );
+  const somaAnterior = valores
+    .slice(0, -1)
+    .reduce((acc, valor) => roundMoney(acc + valor), 0);
+  valores[valores.length - 1] = roundMoney(total - somaAnterior);
+  return valores;
+}
+
+export function montarParcelasRecebimento(
+  total: number,
+  percentuais: number[],
+): ParcelaRecebimento[] {
+  const valores = valoresDasParcelas(total, percentuais);
+  return percentuais.map((percentual, index) => ({
+    numero: index + 1,
+    percentual: roundPercent(percentual),
+    valor: valores[index] ?? 0,
+  }));
+}
+
+export function validarParcelasRecebimento(
+  quantidadeParcelas: number | undefined,
+  parcelas: ParcelaRecebimentoInput[] | undefined,
+  options?: { allowIncomplete?: boolean },
+): { ok: true; percentuais: number[] } | { ok: false; message: string } {
+  const quantidadeInformada =
+    quantidadeParcelas == null ? undefined : Number(quantidadeParcelas);
+  const lista = parcelas ?? [];
+  const quantidade =
+    quantidadeInformada ??
+    (lista.length > 0 ? lista.length : 1);
+
+  if (!Number.isInteger(quantidade) || quantidade < 1) {
+    return { ok: false, message: "Informe a quantidade de parcelas." };
+  }
+  if (quantidade > MAX_PARCELAS_COMISSAO) {
+    return {
+      ok: false,
+      message: `A comissão pode ser recebida em no máximo ${MAX_PARCELAS_COMISSAO} parcelas.`,
+    };
+  }
+  if (quantidade === 1) {
+    return { ok: true, percentuais: [100] };
+  }
+  if (lista.length === 0 && options?.allowIncomplete) {
+    return { ok: true, percentuais: percentuaisIguaisParcelas(quantidade) };
+  }
+  if (lista.length !== quantidade) {
+    return {
+      ok: false,
+      message: "Informe o percentual de cada parcela do recebimento.",
+    };
+  }
+
+  const percentuais = lista.map((parcela) => Number(parcela.percentual));
+  if (
+    percentuais.some(
+      (percentual) =>
+        !Number.isFinite(percentual) || percentual <= 0 || percentual > 100,
+    )
+  ) {
+    return {
+      ok: false,
+      message: "Cada parcela precisa ter um percentual maior que 0 e até 100.",
+    };
+  }
+  const soma = percentuais.reduce((acc, percentual) => acc + percentual, 0);
+  if (Math.abs(soma - 100) > 0.0001) {
+    if (options?.allowIncomplete) {
+      return { ok: true, percentuais };
+    }
+    return {
+      ok: false,
+      message: "Os percentuais das parcelas devem somar exatamente 100%.",
+    };
+  }
+  return { ok: true, percentuais: percentuais.map(roundPercent) };
+}
+
+export function ratearValorPelasParcelas(
+  valor: number,
+  percentuais: number[],
+): number[] {
+  return valoresDasParcelas(valor, percentuais);
+}

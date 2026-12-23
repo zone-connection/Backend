@@ -1,6 +1,8 @@
 import { FinanceiroComissaoStatus } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsEnum,
@@ -14,7 +16,10 @@ import {
   Min,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { MAX_PARCELAS_COMISSAO } from '../comissao-parcelas.util';
+import { ParcelaComissaoDto } from './parcelas-comissao.dto';
 import { PremiacaoComissaoDto } from './premiacao-comissao.dto';
 
 function toRequiredInt({ value }: { value: unknown }) {
@@ -120,4 +125,18 @@ export class CreateComissaoVendaAvulsaDto extends PremiacaoComissaoDto {
   @IsOptional()
   @IsBoolean()
   registrarDocumentacao?: boolean;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(MAX_PARCELAS_COMISSAO)
+  quantidadeParcelas?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(MAX_PARCELAS_COMISSAO)
+  @ValidateNested({ each: true })
+  @Type(() => ParcelaComissaoDto)
+  parcelas?: ParcelaComissaoDto[];
 }

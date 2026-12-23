@@ -27,6 +27,12 @@ import { corretorTemVendaVinculada } from "../common/utils/corretor-venda";
 import { hasUserModule, moduleGrantedBeyondRole } from "../common/utils/user-permissions";
 import { PrismaService } from "../prisma/prisma.service";
 import { calcularEncargosAtraso } from "./titulo-atraso";
+import {
+  montarParcelasRecebimento,
+  ratearValorPelasParcelas,
+  validarParcelasRecebimento,
+  valoresDasParcelas,
+} from "./comissao-parcelas.util";
 import { BaixarTituloDto } from "./dto/baixar-titulo.dto";
 import { CreateCategoriaDto } from "./dto/create-categoria.dto";
 import { CreateComissaoDto } from "./dto/create-comissao.dto";
@@ -1690,7 +1696,10 @@ export class FinanceiroService {
     const rows = await this.prisma.financeiroComissao.findMany({
       where,
       orderBy: { dataVenda: "desc" },
-      include: { notaFiscal: true },
+      include: {
+        notaFiscal: true,
+        parcelas: { orderBy: { numero: "asc" } },
+      },
     });
     return rows.map((row) => ({
       ...this.mapComissao(row, requester),
@@ -1749,7 +1758,7 @@ export class FinanceiroService {
     const gerenteNome =
       doc.gerente?.name ?? corretor.equipe?.gerente.name ?? "";
     const isDraft = dto.status === FinanceiroComissaoStatus.rascunho;
-    const values = this.calculateComissao(doc.vgv, dto, {
+    const values = this.calculateComissaoDoLancamento(doc.vgv, dto, {
       allowIncomplete: isDraft,
     });
     const premiacao = this.calculatePremiacao(dto);
@@ -1776,8 +1785,11 @@ export class FinanceiroService {
         ...premiacao,
       },
     });
-    await this.syncTitulosDaComissao(row);
-    return this.mapComissao(row, requester);
+    const saved = await this.persistParcelasRecebimento(row, dto, {
+      allowIncomplete: isDraft,
+    });
+    await this.syncTitulosDaComissao(saved);
+    return this.mapComissao(saved, requester);
   }
 
   async createTituloComissao(
@@ -1859,7 +1871,7 @@ export class FinanceiroService {
       }
     }
 
-    const values = this.calculateComissao(dto.vgv ?? 0, dto, {
+    const values = this.calculateComissaoDoLancamento(dto.vgv ?? 0, dto, {
       allowIncomplete: isDraft,
     });
     const premiacao = this.calculatePremiacao(dto);
@@ -1912,8 +1924,11 @@ export class FinanceiroService {
         ...premiacao,
       },
     });
-    await this.syncTitulosDaComissao(row);
-    return this.mapComissao(row, requester);
+    const saved = await this.persistParcelasRecebimento(row, dto, {
+      allowIncomplete: isDraft,
+    });
+    await this.syncTitulosDaComissao(saved);
+    return this.mapComissao(saved, requester);
   }
 
   async createTituloComissaoAvulsa(
@@ -2007,9 +2022,15 @@ export class FinanceiroService {
       percentualSocios:
         dto.percentualSocios ?? Number(existing.percentualSocios),
     };
-    const values = this.calculateComissao(vgv, percentages, {
-      allowIncomplete: isDraft,
-    });
+    const values = this.calculateComissaoDoLancamento(
+      vgv,
+      {
+        ...percentages,
+        quantidadeParcelas: dto.quantidadeParcelas,
+        parcelas: dto.parcelas,
+      },
+      { allowIncomplete: isDraft },
+    );
     const premiacao = this.calculatePremiacao({
       valorPremiacao: dto.valorPremiacao ?? Number(existing.valorPremiacao),
       percentualPremiacaoCorretor:
@@ -2062,8 +2083,12 @@ export class FinanceiroService {
     ) {
       await this.reabrirTitulosDaComissao(row.id, row.tenantId);
     }
-    await this.syncTitulosDaComissao(row);
-    return this.mapComissao(row, requester);
+    const saved = await this.persistParcelasRecebimento(row, dto, {
+      allowIncomplete: isDraft,
+      keepExistingIfOmitted: true,
+    });
+    await this.syncTitulosDaComissao(saved);
+    return this.mapComissao(saved, requester);
   }
 
   async removeComissao(id: string, requester: AuthenticatedUser) {
@@ -4281,16 +4306,81 @@ export class FinanceiroService {
   }
 
   private mapComissao(
-    row: Prisma.FinanceiroComissaoGetPayload<Record<string, never>>,
+    row: Prisma.FinanceiroComissaoGetPayload<Record<string, never>> & {
+      parcelas?: Array<{
+        numero: number;
+        percentual: Prisma.Decimal | number;
+        valor: Prisma.Decimal | number;
+        percentualImobiliaria?: Prisma.Decimal | number;
+        percentualIss?: Prisma.Decimal | number;
+        percentualTributos?: Prisma.Decimal | number;
+        percentualCorretor?: Prisma.Decimal | number;
+        percentualGerente?: Prisma.Decimal | number;
+        percentualCaixa?: Prisma.Decimal | number;
+        percentualSocios?: Prisma.Decimal | number;
+        valorCaixa?: Prisma.Decimal | number;
+        valorSocios?: Prisma.Decimal | number;
+      }>;
+    },
     requester: AuthenticatedUser,
   ) {
+    const parcelasSalvas = (row.parcelas ?? []).map((parcela) => ({
+      numero: parcela.numero,
+      percentual: Number(parcela.percentual),
+      valor: Number(parcela.valor),
+      percentualImobiliaria: Number(
+        "percentualImobiliaria" in parcela ? parcela.percentualImobiliaria : 0,
+      ),
+      percentualIss: Number(
+        "percentualIss" in parcela ? parcela.percentualIss : 0,
+      ),
+      percentualTributos: Number(
+        "percentualTributos" in parcela ? parcela.percentualTributos : 0,
+      ),
+      percentualCorretor: Number(
+        "percentualCorretor" in parcela ? parcela.percentualCorretor : 0,
+      ),
+      percentualGerente: Number(
+        "percentualGerente" in parcela ? parcela.percentualGerente : 0,
+      ),
+      percentualCaixa: Number(
+        "percentualCaixa" in parcela ? parcela.percentualCaixa : 0,
+      ),
+      percentualSocios: Number(
+        "percentualSocios" in parcela ? parcela.percentualSocios : 0,
+      ),
+      valorCaixa: Number("valorCaixa" in parcela ? parcela.valorCaixa : 0),
+      valorSocios: Number("valorSocios" in parcela ? parcela.valorSocios : 0),
+    }));
+    const parcelas =
+      parcelasSalvas.length > 0
+        ? parcelasSalvas
+        : [
+            {
+              numero: 1,
+              percentual: 100,
+              valor: Number(row.comissaoBruta),
+              percentualImobiliaria: Number(row.percentualImobiliaria),
+              percentualIss: Number(row.percentualIss ?? 0),
+              percentualTributos: Number(row.percentualTributos),
+              percentualCorretor: Number(row.percentualCorretor),
+              percentualGerente: Number(row.percentualGerente),
+              percentualCaixa: Number(row.percentualCaixa),
+              percentualSocios: Number(row.percentualSocios),
+              valorCaixa: Number(row.valorCaixa),
+              valorSocios: Number(row.valorSocios),
+            },
+          ];
+    const { parcelas: _parcelas, ...comissao } = row;
     const result = {
-      ...row,
+      ...comissao,
       dataVenda: isoDateOnly(row.dataVenda),
       dataPrevistaRecebimento: isoDateOnly(row.dataPrevistaRecebimento),
       vgv: Number(row.vgv),
       percentualImobiliaria: Number(row.percentualImobiliaria),
       comissaoBruta: Number(row.comissaoBruta),
+      quantidadeParcelas: parcelas.length,
+      parcelas,
       percentualIss: Number(row.percentualIss ?? 0),
       valorIss: Number(row.valorIss ?? 0),
       percentualTributos: Number(row.percentualTributos),
@@ -4340,6 +4430,8 @@ export class FinanceiroService {
         percentualPremiacaoImposto: _percentualPremiacaoImposto,
         valorPremiacaoImposto: _valorPremiacaoImposto,
         valorPremiacaoRestante: _valorPremiacaoRestante,
+        quantidadeParcelas: _quantidadeParcelas,
+        parcelas: _parcelasRecebimento,
         ...corretorResult
       } = result;
       return corretorResult;
@@ -4352,9 +4444,22 @@ export class FinanceiroService {
         valorSocios: _valorSocios,
         percentualPremiacaoImobiliaria: _percentualPremiacaoImobiliaria,
         valorPremiacaoImobiliaria: _valorPremiacaoImobiliaria,
+        parcelas,
         ...publicResult
       } = result;
-      return publicResult;
+      return {
+        ...publicResult,
+        parcelas: parcelas.map((parcela) => {
+          const {
+            percentualCaixa: _parcelaCaixa,
+            valorCaixa: _parcelaValorCaixa,
+            percentualSocios: _parcelaSocios,
+            valorSocios: _parcelaValorSocios,
+            ...resto
+          } = parcela;
+          return resto;
+        }),
+      };
     }
     return result;
   }
@@ -4426,6 +4531,104 @@ export class FinanceiroService {
       percentualCaixa: input.percentualCaixa,
       valorCaixa,
       percentualSocios: input.percentualSocios,
+      valorSocios,
+    };
+  }
+
+  private calculateComissaoDoLancamento(
+    vgv: number,
+    input: {
+      percentualImobiliaria: number;
+      percentualIss?: number;
+      percentualTributos: number;
+      percentualCorretor: number;
+      percentualGerente: number;
+      percentualCaixa: number;
+      percentualSocios: number;
+      quantidadeParcelas?: number;
+      parcelas?: Array<{
+        percentualImobiliaria?: number;
+        percentualIss?: number;
+        percentualTributos?: number;
+        percentualCorretor?: number;
+        percentualGerente?: number;
+        percentualCaixa?: number;
+        percentualSocios?: number;
+      }>;
+    },
+    options?: { allowIncomplete?: boolean },
+  ) {
+    const parcelas = input.parcelas ?? [];
+    const quantidade = input.quantidadeParcelas ?? parcelas.length ?? 1;
+    const parcelada =
+      quantidade > 1 &&
+      parcelas.length === quantidade &&
+      parcelas.every((parcela) => parcela.percentualImobiliaria != null);
+    if (!parcelada) {
+      return this.calculateComissao(vgv, input, options);
+    }
+
+    const calculadas = parcelas.map((parcela, index) => {
+      try {
+        return this.calculateComissao(
+          vgv,
+          {
+            percentualImobiliaria: Number(parcela.percentualImobiliaria) || 0,
+            percentualIss: Number(parcela.percentualIss) || 0,
+            percentualTributos: Number(parcela.percentualTributos) || 0,
+            percentualCorretor: Number(parcela.percentualCorretor) || 0,
+            percentualGerente: Number(parcela.percentualGerente) || 0,
+            percentualCaixa: Number(parcela.percentualCaixa) || 0,
+            percentualSocios: Number(parcela.percentualSocios) || 0,
+          },
+          options,
+        );
+      } catch (err) {
+        if (err instanceof BadRequestException) {
+          throw new BadRequestException(
+            `Parcela ${index + 1}: ${err.message}`,
+          );
+        }
+        throw err;
+      }
+    });
+
+    const soma = (pegar: (item: (typeof calculadas)[number]) => Prisma.Decimal) =>
+      calculadas.reduce(
+        (acc, item) => acc.plus(pegar(item)),
+        new Prisma.Decimal(0),
+      );
+    const comissaoBruta = soma((item) => item.comissaoBruta);
+    const valorIss = soma((item) => item.valorIss);
+    const valorTributos = soma((item) => item.valorTributos);
+    const comissaoLiquida = soma((item) => item.comissaoLiquida);
+    const valorCorretor = soma((item) => item.valorCorretor);
+    const valorGerente = soma((item) => item.valorGerente);
+    const valorCaixa = soma((item) => item.valorCaixa);
+    const valorSocios = soma((item) => item.valorSocios);
+    const vgvDecimal = calculadas[0]?.vgv ?? new Prisma.Decimal(vgv);
+    const percentualDe = (valor: Prisma.Decimal, base: Prisma.Decimal) =>
+      base.lte(0) ? 0 : Number(valor.div(base).mul(100).toDecimalPlaces(4));
+
+    return {
+      vgv: vgvDecimal,
+      percentualImobiliaria: percentualDe(comissaoBruta, vgvDecimal),
+      comissaoBruta,
+      percentualIss: percentualDe(valorIss, comissaoBruta),
+      valorIss,
+      percentualTributos: percentualDe(
+        valorTributos,
+        comissaoBruta.minus(valorIss),
+      ),
+      valorTributos,
+      comissaoLiquida,
+      percentualCorretor: percentualDe(valorCorretor, comissaoLiquida),
+      valorCorretor,
+      percentualGerente: percentualDe(valorGerente, comissaoLiquida),
+      valorGerente,
+      percentualCaixa: percentualDe(valorCaixa, comissaoLiquida),
+      valorCaixa,
+      percentualSocios: percentualDe(valorSocios, comissaoLiquida),
       valorSocios,
     };
   }
@@ -4502,7 +4705,12 @@ export class FinanceiroService {
     valorPremiacaoImposto?: Prisma.Decimal | number;
     valorPremiacaoImobiliaria?: Prisma.Decimal | number;
     valorPremiacaoGerente?: Prisma.Decimal | number;
-  }) {
+  }, parcelasRecebimento?: Array<{
+    percentual: Prisma.Decimal | number;
+    percentualImobiliaria?: Prisma.Decimal | number;
+    valorCaixa?: Prisma.Decimal | number;
+    valorSocios?: Prisma.Decimal | number;
+  }>) {
     const money = (value: Prisma.Decimal | number | undefined) => {
       const n = Number(value);
       return Number.isFinite(n) ? n : 0;
@@ -4607,7 +4815,229 @@ export class FinanceiroService {
         parceiroNome: row.gerente.trim() || "Gerente",
       },
     ];
-    return pecas.filter((p) => p.valor >= 0.01);
+    const base = pecas.filter((p) => p.valor >= 0.01);
+    if (!parcelasRecebimento || parcelasRecebimento.length <= 1) {
+      return base.map((peca) => ({ ...peca, parcela: "" }));
+    }
+    const totalParcelas = parcelasRecebimento.length;
+    const valoresProprios = parcelasRecebimento.some(
+      (parcela) => Number(parcela.percentualImobiliaria) > 0,
+    );
+    const percentuaisRecebimento = parcelasRecebimento.map((parcela) =>
+      Number(parcela.percentual),
+    );
+    return base.flatMap((peca) => {
+      if (peca.tipo !== FinanceiroTituloTipo.receber) {
+        return [{ ...peca, parcela: "" }];
+      }
+      const valoresParcelas =
+        valoresProprios && (peca.papel === "caixa" || peca.papel === "socios")
+          ? parcelasRecebimento.map((parcela) =>
+              money(
+                peca.papel === "caixa" ? parcela.valorCaixa : parcela.valorSocios,
+              ),
+            )
+          : ratearValorPelasParcelas(peca.valor, percentuaisRecebimento);
+      return valoresParcelas
+        .map((valor, index) => ({
+          ...peca,
+          valor,
+          parcela: `${index + 1}/${totalParcelas}`,
+          label: `${peca.label} · Parcela ${index + 1}/${totalParcelas}`,
+        }))
+        .filter((fatia) => fatia.valor >= 0.01);
+    });
+  }
+
+  private async persistParcelasRecebimento(
+    row: {
+      id: string;
+      tenantId: string;
+      vgv: Prisma.Decimal | number;
+      comissaoBruta: Prisma.Decimal | number;
+      percentualImobiliaria: Prisma.Decimal | number;
+      percentualIss?: Prisma.Decimal | number;
+      percentualTributos: Prisma.Decimal | number;
+      percentualCorretor: Prisma.Decimal | number;
+      percentualGerente: Prisma.Decimal | number;
+      percentualCaixa: Prisma.Decimal | number;
+      percentualSocios: Prisma.Decimal | number;
+      valorCaixa: Prisma.Decimal | number;
+      valorSocios: Prisma.Decimal | number;
+    },
+    input: {
+      quantidadeParcelas?: number;
+      parcelas?: Array<{
+        percentual?: number;
+        percentualImobiliaria?: number;
+        percentualIss?: number;
+        percentualTributos?: number;
+        percentualCorretor?: number;
+        percentualGerente?: number;
+        percentualCaixa?: number;
+        percentualSocios?: number;
+      }>;
+    },
+    options?: { allowIncomplete?: boolean; keepExistingIfOmitted?: boolean },
+  ) {
+    if (
+      options?.keepExistingIfOmitted &&
+      input.quantidadeParcelas == null &&
+      input.parcelas == null
+    ) {
+      return this.prisma.financeiroComissao.findFirstOrThrow({
+        where: { id: row.id, tenantId: row.tenantId },
+        include: { parcelas: { orderBy: { numero: "asc" } } },
+      });
+    }
+
+    const quantidade =
+      input.quantidadeParcelas ??
+      (input.parcelas && input.parcelas.length > 0 ? input.parcelas.length : 1);
+    const lista = input.parcelas ?? [];
+    const usaPercentuaisProprios =
+      quantidade > 1 &&
+      lista.length === quantidade &&
+      lista.every((parcela) => parcela.percentualImobiliaria != null);
+
+    const parentPercents = {
+      percentualImobiliaria: Number(row.percentualImobiliaria),
+      percentualIss: Number(row.percentualIss ?? 0),
+      percentualTributos: Number(row.percentualTributos),
+      percentualCorretor: Number(row.percentualCorretor),
+      percentualGerente: Number(row.percentualGerente),
+      percentualCaixa: Number(row.percentualCaixa),
+      percentualSocios: Number(row.percentualSocios),
+    };
+
+    let data: Array<{
+      tenantId: string;
+      comissaoId: string;
+      numero: number;
+      percentual: number;
+      valor: number;
+      percentualImobiliaria: number;
+      percentualIss: number;
+      percentualTributos: number;
+      percentualCorretor: number;
+      percentualGerente: number;
+      percentualCaixa: number;
+      percentualSocios: number;
+      valorCaixa: number;
+      valorSocios: number;
+    }>;
+
+    if (usaPercentuaisProprios) {
+      if (!Number.isInteger(quantidade) || quantidade < 2) {
+        throw new BadRequestException("Informe a quantidade de parcelas.");
+      }
+      if (quantidade > 60) {
+        throw new BadRequestException(
+          "A comissão pode ser recebida em no máximo 60 parcelas.",
+        );
+      }
+      const calculadas = lista.map((parcela, index) => {
+        try {
+          return {
+            parcela,
+            values: this.calculateComissao(
+              Number(row.vgv),
+              {
+                percentualImobiliaria: Number(parcela.percentualImobiliaria) || 0,
+                percentualIss: Number(parcela.percentualIss) || 0,
+                percentualTributos: Number(parcela.percentualTributos) || 0,
+                percentualCorretor: Number(parcela.percentualCorretor) || 0,
+                percentualGerente: Number(parcela.percentualGerente) || 0,
+                percentualCaixa: Number(parcela.percentualCaixa) || 0,
+                percentualSocios: Number(parcela.percentualSocios) || 0,
+              },
+              { allowIncomplete: options?.allowIncomplete },
+            ),
+          };
+        } catch (err) {
+          if (err instanceof BadRequestException) {
+            throw new BadRequestException(`Parcela ${index + 1}: ${err.message}`);
+          }
+          throw err;
+        }
+      });
+      const totalBruto = calculadas.reduce(
+        (acc, item) => acc + Number(item.values.comissaoBruta),
+        0,
+      );
+      const percentuaisBrutos = calculadas.map((item) =>
+        totalBruto > 0
+          ? Math.round((Number(item.values.comissaoBruta) / totalBruto) * 10000) /
+            100
+          : Math.round((100 / quantidade) * 100) / 100,
+      );
+      if (totalBruto > 0 && percentuaisBrutos.length > 0) {
+        const somaAnterior = percentuaisBrutos
+          .slice(0, -1)
+          .reduce((acc, percentual) => acc + percentual, 0);
+        percentuaisBrutos[percentuaisBrutos.length - 1] =
+          Math.round((100 - somaAnterior) * 100) / 100;
+      }
+      data = calculadas.map((item, index) => ({
+        tenantId: row.tenantId,
+        comissaoId: row.id,
+        numero: index + 1,
+        percentual: percentuaisBrutos[index] ?? 0,
+        valor: Number(item.values.comissaoBruta),
+        percentualImobiliaria: Number(item.parcela.percentualImobiliaria) || 0,
+        percentualIss: Number(item.parcela.percentualIss) || 0,
+        percentualTributos: Number(item.parcela.percentualTributos) || 0,
+        percentualCorretor: Number(item.parcela.percentualCorretor) || 0,
+        percentualGerente: Number(item.parcela.percentualGerente) || 0,
+        percentualCaixa: Number(item.parcela.percentualCaixa) || 0,
+        percentualSocios: Number(item.parcela.percentualSocios) || 0,
+        valorCaixa: Number(item.values.valorCaixa),
+        valorSocios: Number(item.values.valorSocios),
+      }));
+    } else {
+      const validacao = validarParcelasRecebimento(
+        input.quantidadeParcelas,
+        lista.map((parcela) => ({ percentual: Number(parcela.percentual) })),
+        { allowIncomplete: options?.allowIncomplete },
+      );
+      if (!validacao.ok) {
+        throw new BadRequestException(validacao.message);
+      }
+      const parcelas = montarParcelasRecebimento(
+        Number(row.comissaoBruta),
+        validacao.percentuais,
+      );
+      const caixas = valoresDasParcelas(
+        Number(row.valorCaixa),
+        validacao.percentuais,
+      );
+      const socios = valoresDasParcelas(
+        Number(row.valorSocios),
+        validacao.percentuais,
+      );
+      data = parcelas.map((parcela, index) => ({
+        tenantId: row.tenantId,
+        comissaoId: row.id,
+        numero: parcela.numero,
+        percentual: parcela.percentual,
+        valor: parcela.valor,
+        ...parentPercents,
+        valorCaixa: caixas[index] ?? 0,
+        valorSocios: socios[index] ?? 0,
+      }));
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.financeiroComissaoParcela.deleteMany({
+        where: { comissaoId: row.id, tenantId: row.tenantId },
+      });
+      await tx.financeiroComissaoParcela.createMany({ data });
+    });
+
+    return this.prisma.financeiroComissao.findFirstOrThrow({
+      where: { id: row.id, tenantId: row.tenantId },
+      include: { parcelas: { orderBy: { numero: "asc" } } },
+    });
   }
 
   private async syncComissoesParaTitulos(tenantId: string) {
@@ -4686,15 +5116,29 @@ export class FinanceiroService {
       await this.removeTitulosDaComissao(row.id, row.tenantId);
       return;
     }
-    const pecas = this.pecasFinanceirasDaComissao(row);
-    const keep = new Set(pecas.map((p) => p.papel));
+    const parcelas = await this.prisma.financeiroComissaoParcela.findMany({
+      where: { tenantId: row.tenantId, comissaoId: row.id },
+      orderBy: { numero: "asc" },
+    });
+    const pecas = this.pecasFinanceirasDaComissao(
+      row,
+      parcelas.length > 1 ? parcelas : undefined,
+    );
+    const chavePeca = (papel: string | null | undefined, parcela: string) =>
+      `${papel ?? ""}|${parcela}`;
+    const keep = new Set(
+      pecas.map((p) => chavePeca(p.papel, p.parcela)),
+    );
     const existing = await this.prisma.financeiroTitulo.findMany({
       where: { tenantId: row.tenantId, comissaoId: row.id },
       include: { movimento: true },
     });
 
     for (const titulo of existing) {
-      if (!titulo.comissaoPapel || !keep.has(titulo.comissaoPapel)) {
+      if (
+        !titulo.comissaoPapel ||
+        !keep.has(chavePeca(titulo.comissaoPapel, titulo.parcela ?? ""))
+      ) {
         await this.prisma.$transaction(async (tx) => {
           await tx.financeiroMovimento.deleteMany({
             where: { tituloId: titulo.id },
@@ -4711,11 +5155,14 @@ export class FinanceiroService {
       where: { tenantId: row.tenantId, comissaoId: row.id },
       include: { movimento: true },
     });
-    const byPapel = new Map(restantes.map((t) => [t.comissaoPapel, t]));
+    const byPapel = new Map(
+      restantes.map((t) => [chavePeca(t.comissaoPapel, t.parcela ?? ""), t]),
+    );
 
     for (const peca of pecas) {
       const descricao = this.comissaoTituloDescricao(row, peca.label);
-      const atual = byPapel.get(peca.papel);
+      const chave = chavePeca(peca.papel, peca.parcela);
+      const atual = byPapel.get(chave);
       if (atual && atual.tipo !== peca.tipo) {
         await this.prisma.$transaction(async (tx) => {
           await tx.financeiroMovimento.deleteMany({
@@ -4723,10 +5170,10 @@ export class FinanceiroService {
           });
           await tx.financeiroTitulo.delete({ where: { id: atual.id } });
         });
-        byPapel.delete(peca.papel);
+        byPapel.delete(chave);
       }
 
-      const current = byPapel.get(peca.papel);
+      const current = byPapel.get(chave);
       const jaPago = current?.status === FinanceiroTituloStatus.pago;
       const deveEstarPago = comissaoPaga || jaPago;
       const dataPagamento = deveEstarPago
@@ -4751,6 +5198,7 @@ export class FinanceiroService {
                 : FinanceiroTituloStatus.aberto,
             dataPagamento,
             comissaoPapel: peca.papel,
+            parcela: peca.parcela,
             natureza:
               peca.tipo === FinanceiroTituloTipo.pagar
                 ? FinanceiroDespesaNatureza.variavel
@@ -4803,7 +5251,7 @@ export class FinanceiroService {
             status: comissaoPaga
               ? FinanceiroTituloStatus.pago
               : FinanceiroTituloStatus.aberto,
-            parcela: "",
+            parcela: peca.parcela,
             comissaoId: row.id,
             comissaoPapel: peca.papel,
             natureza:

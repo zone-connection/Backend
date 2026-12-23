@@ -255,6 +255,7 @@ model Tenant {
   financeiroMovimentos    FinanceiroMovimento[]
   financeiroTitulos       FinanceiroTitulo[]
   financeiroComissoes     FinanceiroComissao[]
+  financeiroComissaoParcelas FinanceiroComissaoParcela[]
   financeiroNotasFiscais  FinanceiroNotaFiscal[]
   financeiroDespesaTipos       FinanceiroDespesaTipo[]
   financeiroDespesas           FinanceiroDespesa[]
@@ -4028,7 +4029,7 @@ model FinanceiroTitulo {
   @@index([platformContratoId])
   @@index([platformFornecedorContratoId])
   @@index([comissaoId])
-  @@unique([comissaoId, comissaoPapel])
+  @@unique([comissaoId, comissaoPapel, parcela])
   @@map("financeiro_titulos")
 }
 
@@ -4205,6 +4206,7 @@ model FinanceiroComissao {
   notaFiscalId    String?
   notaFiscal      FinanceiroNotaFiscal?   @relation(fields: [notaFiscalId], references: [id], onDelete: SetNull)
   titulos         FinanceiroTitulo[]
+  parcelas        FinanceiroComissaoParcela[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4218,6 +4220,34 @@ model FinanceiroComissao {
   @@index([equipeId])
   @@index([notaFiscalId])
   @@map("financeiro_comissoes")
+}
+
+/// Parcela do recebimento da comissão bruta da imobiliária.
+model FinanceiroComissaoParcela {
+  id         String             @id @default(uuid())
+  tenantId   String
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  comissaoId String
+  comissao   FinanceiroComissao @relation(fields: [comissaoId], references: [id], onDelete: Cascade)
+  numero     Int
+  percentual Decimal            @db.Decimal(7, 4)
+  valor      Decimal            @db.Decimal(18, 2)
+  percentualImobiliaria Decimal @default(0) @db.Decimal(7, 4)
+  percentualIss         Decimal @default(0) @db.Decimal(7, 4)
+  percentualTributos    Decimal @default(0) @db.Decimal(7, 4)
+  percentualCorretor    Decimal @default(0) @db.Decimal(7, 4)
+  percentualGerente     Decimal @default(0) @db.Decimal(7, 4)
+  percentualCaixa       Decimal @default(0) @db.Decimal(7, 4)
+  percentualSocios      Decimal @default(0) @db.Decimal(7, 4)
+  valorCaixa            Decimal @default(0) @db.Decimal(18, 2)
+  valorSocios           Decimal @default(0) @db.Decimal(18, 2)
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  @@unique([comissaoId, numero])
+  @@index([tenantId])
+  @@index([comissaoId])
+  @@map("financeiro_comissao_parcelas")
 }
 
 /// Nota fiscal da venda, vinculável a um ou mais lançamentos de comissão.
