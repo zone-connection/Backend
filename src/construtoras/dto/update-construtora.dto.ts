@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsEmail,
   IsOptional,
@@ -62,6 +63,18 @@ export class UpdateConstrutoraDto {
   @IsString()
   @MaxLength(80)
   cca?: string | null;
+
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return [];
+    return Array.isArray(value) ? value.map(String) : [String(value)];
+  })
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  ccas?: string[];
 
   @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== '')

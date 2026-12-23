@@ -493,6 +493,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     );
   }
   try {
+    await ensureConstrutoraCcasSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar os CCAs das construtoras.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
     await ensureImovelVisivelNoSiteSchema(prisma);
   } catch (err) {
     logger.error(
@@ -725,6 +733,19 @@ export async function ensureCatalogCcaEmailSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(
     `ALTER TABLE "catalog_items" ADD COLUMN IF NOT EXISTS "email" TEXT`,
   );
+}
+
+export async function ensureConstrutoraCcasSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "construtoras" ADD COLUMN IF NOT EXISTS "ccas" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]`,
+  );
+  await prisma.$executeRawUnsafe(`
+    UPDATE "construtoras"
+    SET "ccas" = ARRAY["cca"]
+    WHERE "cca" IS NOT NULL
+      AND btrim("cca") <> ''
+      AND cardinality("ccas") = 0
+  `);
 }
 
 export async function ensureImovelVisivelNoSiteSchema(prisma: PrismaService) {

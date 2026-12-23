@@ -2206,6 +2206,7 @@ export class TenantDemoDataService {
           viabilizadorNome: def.viabilizadorNome,
           viabilizadorContato: def.viabilizadorContato,
           cca: def.cca,
+          ccas: def.cca ? [def.cca] : [],
           driveFolderUrl: `https://drive.google.com/demo/${slugify(def.nome)}`,
           localidades: {
             connect: def.localidades

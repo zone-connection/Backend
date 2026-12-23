@@ -598,10 +598,14 @@ export class CatalogService {
     newLabel: string,
   ): Promise<void> {
     if (type !== CatalogType.cca) return;
-    await this.prisma.construtora.updateMany({
-      where: { tenantId, cca: oldLabel },
-      data: { cca: newLabel },
-    });
+    await this.prisma.$executeRaw`
+      UPDATE "construtoras"
+      SET
+        "ccas" = array_replace("ccas", ${oldLabel}, ${newLabel}),
+        "cca" = CASE WHEN "cca" = ${oldLabel} THEN ${newLabel} ELSE "cca" END
+      WHERE "tenantId" = ${tenantId}
+        AND (${oldLabel} = ANY("ccas") OR "cca" = ${oldLabel})
+    `;
   }
 
   private normalizeCatalogColor(

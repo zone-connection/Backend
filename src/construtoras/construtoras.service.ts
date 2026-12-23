@@ -42,6 +42,7 @@ const construtoraSelect = {
   viabilizadorNome: true,
   viabilizadorContato: true,
   cca: true,
+  ccas: true,
   driveFolderUrl: true,
   logoUrl: true,
   logoPublicId: true,
@@ -331,7 +332,9 @@ export class ConstrutorasService {
         cep: normalizeCep(dto.cep),
         viabilizadorNome: dto.viabilizadorNome?.trim() || null,
         viabilizadorContato: dto.viabilizadorContato?.trim() || null,
-        cca: await this.resolveCca(tenantId, dto.cca),
+        ...this.ccaData(
+          await this.resolveCcas(tenantId, this.ccaLabels(dto.ccas, dto.cca)),
+        ),
         driveFolderUrl: normalizeDriveFolderUrl(dto.driveFolderUrl),
         ...(localidadeIds !== undefined
           ? { localidades: { connect: localidadeIds.map((id) => ({ id })) } }
@@ -404,9 +407,10 @@ export class ConstrutorasService {
       tenantId,
       dto.localidadeIds,
     );
-    const cca =
-      dto.cca !== undefined
-        ? await this.resolveCca(tenantId, dto.cca)
+    const ccaLabels = this.ccaLabels(dto.ccas, dto.cca);
+    const ccas =
+      dto.ccas !== undefined || dto.cca !== undefined
+        ? await this.resolveCcas(tenantId, ccaLabels)
         : undefined;
     return this.prisma.construtora.update({
       where: { id },
@@ -430,7 +434,7 @@ export class ConstrutorasService {
         requester.role !== Role.corretor
           ? { viabilizadorContato: dto.viabilizadorContato?.trim() || null }
           : {}),
-        ...(cca !== undefined ? { cca } : {}),
+        ...(ccas !== undefined ? this.ccaData(ccas) : {}),
         ...(dto.driveFolderUrl !== undefined
           ? { driveFolderUrl: normalizeDriveFolderUrl(dto.driveFolderUrl) }
           : {}),
@@ -524,13 +528,24 @@ export class ConstrutorasService {
       }
 
       const ccaInformado = linha.cca?.trim() || "";
-      let cca: string | null = null;
+      const ccasLinha: string[] = [];
+      let ccaInvalido = "";
       if (ccaInformado) {
-        cca = ccaPorLabel.get(ccaInformado.toLocaleLowerCase("pt-BR")) ?? null;
-        if (!cca) {
+        for (const parte of ccaInformado.split(/[;,]/)) {
+          const pedido = parte.trim();
+          if (!pedido) continue;
+          const encontrado =
+            ccaPorLabel.get(pedido.toLocaleLowerCase("pt-BR")) ?? null;
+          if (!encontrado) {
+            ccaInvalido = pedido;
+            break;
+          }
+          if (!ccasLinha.includes(encontrado)) ccasLinha.push(encontrado);
+        }
+        if (ccaInvalido) {
           erros.push({
             linha: numero,
-            mensagem: `CCA "${ccaInformado}" não encontrado. Cadastre o CCA em Configurações.`,
+            mensagem: `CCA "${ccaInvalido}" não encontrado. Cadastre o CCA em Configurações.`,
           });
           continue;
         }
@@ -558,7 +573,7 @@ export class ConstrutorasService {
             viabilizadorNome: linha.viabilizador?.trim() || null,
             viabilizadorContato:
               requester.role === Role.corretor ? null : contato || null,
-            cca,
+            ...this.ccaData(ccasLinha),
             driveFolderUrl: linkBook || null,
           },
           select: { id: true },
@@ -610,22 +625,52 @@ export class ConstrutorasService {
     }
   }
 
-  private async resolveCca(
-    tenantId: string,
+  private ccaLabels(
+    ccas?: string[] | null,
     cca?: string | null,
-  ): Promise<string | null> {
-    const label = cca?.trim() || null;
-    if (!label) return null;
-    const item = await this.prisma.catalogItem.findFirst({
-      where: { tenantId, type: CatalogType.cca, label, active: true },
+  ): string[] {
+    if (ccas !== undefined && ccas !== null) return ccas;
+    return cca?.trim() ? [cca] : [];
+  }
+
+  private ccaData(ccas: string[]) {
+    return { ccas, cca: ccas[0] ?? null };
+  }
+
+  private async resolveCcas(
+    tenantId: string,
+    labels: string[],
+  ): Promise<string[]> {
+    const pedidos: string[] = [];
+    const vistos = new Set<string>();
+    for (const raw of labels) {
+      const label = raw.trim();
+      if (!label) continue;
+      const chave = label.toLocaleLowerCase("pt-BR");
+      if (vistos.has(chave)) continue;
+      vistos.add(chave);
+      pedidos.push(label);
+    }
+    if (pedidos.length === 0) return [];
+    const itens = await this.prisma.catalogItem.findMany({
+      where: { tenantId, type: CatalogType.cca, active: true },
       select: { label: true },
     });
-    if (!item) {
-      throw new BadRequestException(
-        "CCA inválido. Cadastre o CCA em Configurações.",
-      );
-    }
-    return item.label;
+    const porLabel = new Map(
+      itens.map((item) => [
+        item.label.trim().toLocaleLowerCase("pt-BR"),
+        item.label,
+      ]),
+    );
+    return pedidos.map((label) => {
+      const encontrado = porLabel.get(label.toLocaleLowerCase("pt-BR"));
+      if (!encontrado) {
+        throw new BadRequestException(
+          "CCA inválido. Cadastre o CCA em Configurações.",
+        );
+      }
+      return encontrado;
+    });
   }
 
   private async resolveLocalidadeIds(
@@ -717,10 +762,21 @@ export class ConstrutorasService {
     T extends {
       logoPublicId: string | null;
       viabilizadorContato: string | null;
+      cca?: string | null;
+      ccas?: string[] | null;
     },
   >(item: T, requester: AuthenticatedUser) {
     const { logoPublicId: _publicId, ...rest } = item;
-    return this.hideViabilizadorContatoIfNeeded(rest, requester);
+    const ccas =
+      rest.ccas && rest.ccas.length > 0
+        ? rest.ccas
+        : rest.cca
+          ? [rest.cca]
+          : [];
+    return this.hideViabilizadorContatoIfNeeded(
+      { ...rest, ccas, cca: ccas[0] ?? null },
+      requester,
+    );
   }
 
   private hideViabilizadorContatoIfNeeded<

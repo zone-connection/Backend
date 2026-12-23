@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsEmail,
   IsOptional,
@@ -61,6 +62,17 @@ export class CreateConstrutoraDto {
   @IsString()
   @MaxLength(80)
   cca?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    return Array.isArray(value) ? value.map(String) : [String(value)];
+  })
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(80, { each: true })
+  ccas?: string[];
 
   @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== '')

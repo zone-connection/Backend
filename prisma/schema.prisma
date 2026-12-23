@@ -1402,8 +1402,10 @@ model Construtora {
   cep                 String?
   viabilizadorNome    String?
   viabilizadorContato String?
-  /// CCA cadastrado em Configurações (label do catálogo).
+  /// Primeiro CCA, mantido para listagens e planilhas antigas.
   cca                 String?
+  /// CCAs cadastrados em Configurações (labels do catálogo).
+  ccas                String[] @default([])
   /// Pasta do Google Drive (hub de arquivos por construtora).
   driveFolderUrl      String?
   /// Logo única (Cloudinary).

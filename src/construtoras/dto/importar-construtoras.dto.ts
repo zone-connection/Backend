@@ -16,7 +16,7 @@ export class ImportarConstrutoraItemDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(80)
+  @MaxLength(400)
   cca?: string;
 
   @IsOptional()
