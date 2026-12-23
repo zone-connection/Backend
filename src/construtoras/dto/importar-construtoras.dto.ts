@@ -26,6 +26,11 @@ export class ImportarConstrutoraItemDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(255)
+  email?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(200)
   endereco?: string;
 

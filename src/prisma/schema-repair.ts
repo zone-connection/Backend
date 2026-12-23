@@ -461,6 +461,22 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     );
   }
   try {
+    await ensureConstrutoraEmailSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o e-mail das construtoras.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureCatalogCcaEmailSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar o e-mail dos CCAs.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
     await ensureMetaRhFormsSchema(prisma);
   } catch (err) {
     logger.error(
@@ -639,6 +655,18 @@ export async function ensureMetaRhFormsSchema(prisma: PrismaService) {
 export async function ensureConstrutoraCepSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(
     `ALTER TABLE "construtoras" ADD COLUMN IF NOT EXISTS "cep" TEXT`,
+  );
+}
+
+export async function ensureConstrutoraEmailSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "construtoras" ADD COLUMN IF NOT EXISTS "email" TEXT`,
+  );
+}
+
+export async function ensureCatalogCcaEmailSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "catalog_items" ADD COLUMN IF NOT EXISTS "email" TEXT`,
   );
 }
 

@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   IsArray,
+  IsEmail,
   IsOptional,
   IsString,
   IsUrl,
@@ -30,6 +31,12 @@ export class UpdateConstrutoraDto {
   @IsString()
   @MaxLength(80)
   contato?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsEmail({}, { message: 'Informe um e-mail válido.' })
+  @MaxLength(255)
+  email?: string | null;
 
   @IsOptional()
   @IsString()

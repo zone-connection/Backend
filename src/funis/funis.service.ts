@@ -737,6 +737,7 @@ export class FunisService {
         label: e.label,
         slug: e.slug,
         color: e.color,
+        email: null,
         sortOrder: e.sortOrder,
         active: e.active,
         papel: this.resolveEtapaPapel(e, funil.etapas),

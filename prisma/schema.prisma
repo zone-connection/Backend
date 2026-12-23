@@ -1396,6 +1396,7 @@ model Construtora {
   /// Cor de destaque em hex (#RRGGBB) para badges na documentação.
   cor                 String?
   contato             String?
+  email               String?
   endereco            String?
   cep                 String?
   viabilizadorNome    String?
@@ -3786,6 +3787,8 @@ model CatalogItem {
   label     String
   slug      String? // usado nas etapas do funil (ex.: "visita-agendada")
   color     String? // classes Tailwind das badges do funil
+  /// E-mail do CCA, usado no envio da documentação do lead.
+  email     String?
   sortOrder Int         @default(0)
   active    Boolean     @default(true)
   createdAt DateTime    @default(now())

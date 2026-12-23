@@ -36,6 +36,7 @@ const construtoraSelect = {
   codigo: true,
   cor: true,
   contato: true,
+  email: true,
   endereco: true,
   cep: true,
   viabilizadorNome: true,
@@ -325,6 +326,7 @@ export class ConstrutorasService {
         codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
         cor: normalizeCor(dto.cor),
         contato: dto.contato?.trim() || null,
+        email: dto.email?.trim() || null,
         endereco: dto.endereco?.trim() || null,
         cep: normalizeCep(dto.cep),
         viabilizadorNome: dto.viabilizadorNome?.trim() || null,
@@ -414,6 +416,9 @@ export class ConstrutorasService {
         ...(dto.contato !== undefined
           ? { contato: dto.contato?.trim() || null }
           : {}),
+        ...(dto.email !== undefined
+          ? { email: dto.email?.trim() || null }
+          : {}),
         ...(dto.endereco !== undefined
           ? { endereco: dto.endereco?.trim() || null }
           : {}),
@@ -492,6 +497,14 @@ export class ConstrutorasService {
         });
         continue;
       }
+      const email = linha.email?.trim() || "";
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        erros.push({
+          linha: numero,
+          mensagem: "E-mail inválido.",
+        });
+        continue;
+      }
       const contato = linha.contato?.trim() || "";
       if (contato && !isValidBrPhone(contato)) {
         erros.push({
@@ -539,6 +552,7 @@ export class ConstrutorasService {
             nome,
             codigo: await nextConstrutoraCodigo(this.prisma, tenantId),
             contato: telefone || null,
+            email: email || null,
             endereco: linha.endereco?.trim() || null,
             cep,
             viabilizadorNome: linha.viabilizador?.trim() || null,
