@@ -1776,9 +1776,9 @@ export class FinanceiroService {
         empreendimento: doc.empreendimento?.nome ?? "",
         cliente: doc.nome,
         dataVenda: doc.dataVenda ?? doc.createdAt,
-        dataPrevistaRecebimento: parseDayStart(
-          dto.dataPrevistaRecebimento || todayIsoBrasil(),
-        ),
+        dataPrevistaRecebimento: dto.semPrevisao
+          ? null
+          : parseDayStart(dto.dataPrevistaRecebimento || todayIsoBrasil()),
         status: dto.status ?? FinanceiroComissaoStatus.pendente,
         observacao: (dto.observacao ?? '').trim(),
         ...(dto.notaFiscalId ? { notaFiscalId: dto.notaFiscalId } : {}),
@@ -1820,9 +1820,6 @@ export class FinanceiroService {
     }
     if (!isDraft && !dto.corretorId) {
       throw new BadRequestException("Selecione o corretor.");
-    }
-    if (!isDraft && !dto.dataPrevistaRecebimento) {
-      throw new BadRequestException("Informe a data prevista de recebimento.");
     }
     const corretorId = dto.corretorId || requester.id;
     const corretor = await this.prisma.user.findFirst({
@@ -1915,9 +1912,9 @@ export class FinanceiroService {
         empreendimento,
         cliente: clienteNome,
         dataVenda,
-        dataPrevistaRecebimento: parseDayStart(
-          dto.dataPrevistaRecebimento || hoje,
-        ),
+        dataPrevistaRecebimento: dto.semPrevisao
+          ? null
+          : parseDayStart(dto.dataPrevistaRecebimento || hoje),
         status: dto.status ?? FinanceiroComissaoStatus.pendente,
         observacao: (dto.observacao ?? "").trim(),
         ...(dto.notaFiscalId ? { notaFiscalId: dto.notaFiscalId } : {}),
@@ -2062,13 +2059,15 @@ export class FinanceiroService {
         ...(dto.dataVenda && !existing.documentacaoId
           ? { dataVenda: parseDayStart(dto.dataVenda) }
           : {}),
-        ...(dto.dataPrevistaRecebimento
-          ? {
-              dataPrevistaRecebimento: parseDayStart(
-                dto.dataPrevistaRecebimento,
-              ),
-            }
-          : {}),
+        ...(dto.semPrevisao
+          ? { dataPrevistaRecebimento: null }
+          : dto.dataPrevistaRecebimento
+            ? {
+                dataPrevistaRecebimento: parseDayStart(
+                  dto.dataPrevistaRecebimento,
+                ),
+              }
+            : {}),
         ...(dto.status ? { status: dto.status } : {}),
         ...(dto.observacao !== undefined
           ? { observacao: dto.observacao.trim() }
@@ -4376,7 +4375,9 @@ export class FinanceiroService {
     const result = {
       ...comissao,
       dataVenda: isoDateOnly(row.dataVenda),
-      dataPrevistaRecebimento: isoDateOnly(row.dataPrevistaRecebimento),
+      dataPrevistaRecebimento: row.dataPrevistaRecebimento
+        ? isoDateOnly(row.dataPrevistaRecebimento)
+        : null,
       vgv: Number(row.vgv),
       percentualImobiliaria: Number(row.percentualImobiliaria),
       comissaoBruta: Number(row.comissaoBruta),
@@ -5137,7 +5138,7 @@ export class FinanceiroService {
     cliente: string;
     empreendimento: string;
     dataVenda: Date;
-    dataPrevistaRecebimento: Date;
+    dataPrevistaRecebimento: Date | null;
     valorCaixa: Prisma.Decimal | number;
     valorSocios: Prisma.Decimal | number;
     valorCorretor: Prisma.Decimal | number;

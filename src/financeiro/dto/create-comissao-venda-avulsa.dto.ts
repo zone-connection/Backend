@@ -65,6 +65,10 @@ export class CreateComissaoVendaAvulsaDto extends PremiacaoComissaoDto {
   @IsDateString({}, { message: 'Data prevista de recebimento inválida.' })
   dataPrevistaRecebimento?: string;
 
+  @IsOptional()
+  @IsBoolean()
+  semPrevisao?: boolean;
+
   @Type(() => Number)
   @IsNumber()
   @Min(0)

@@ -2,6 +2,7 @@ import { FinanceiroComissaoStatus } from '@prisma/client';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -12,6 +13,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -24,8 +26,13 @@ export class CreateComissaoDto extends PremiacaoComissaoDto {
   documentacaoId!: string;
 
   @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined && value !== '')
   @IsDateString({}, { message: 'Data prevista de recebimento inválida.' })
   dataPrevistaRecebimento?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  semPrevisao?: boolean;
 
   @Type(() => Number)
   @IsNumber()

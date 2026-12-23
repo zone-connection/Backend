@@ -90,6 +90,7 @@ type ComissaoResumo = {
   pendente: number;
   liberada: number;
   paga: number;
+  semPrevisao: number;
   vendas: number;
   vgv: number;
 };
@@ -101,6 +102,7 @@ function emptyComissaoResumo(): ComissaoResumo {
     pendente: 0,
     liberada: 0,
     paga: 0,
+    semPrevisao: 0,
     vendas: 0,
     vgv: 0,
   };
@@ -1135,6 +1137,7 @@ export class DashboardService {
         pendente: metric(comissaoMes.pendente, comissaoMesAnt.pendente),
         liberada: metric(comissaoMes.liberada, comissaoMesAnt.liberada),
         paga: metric(comissaoMes.paga, comissaoMesAnt.paga),
+        semPrevisao: metric(comissaoMes.semPrevisao, comissaoMesAnt.semPrevisao),
         vendas: metric(comissaoMes.vendas, comissaoMesAnt.vendas),
         vgv: metric(comissaoMes.vgv, comissaoMesAnt.vgv),
         papel: comissaoPapel,
@@ -1412,6 +1415,7 @@ export class DashboardService {
         total: metric(comissaoMes.total, comissaoAnt.total),
         aReceber: metric(comissaoMes.aReceber, comissaoAnt.aReceber),
         pendente: metric(comissaoMes.pendente, comissaoAnt.pendente),
+        semPrevisao: metric(comissaoMes.semPrevisao, comissaoAnt.semPrevisao),
         papel: comissaoOpts.papel,
       },
     };
@@ -1460,6 +1464,7 @@ export class DashboardService {
       where,
       select: {
         status: true,
+        dataPrevistaRecebimento: true,
         vgv: true,
         documentacaoId: true,
         documentacao: {
@@ -1507,6 +1512,12 @@ export class DashboardService {
       } else if (row.status === FinanceiroComissaoStatus.paga) {
         resumo.paga += valor;
       }
+      if (
+        !row.dataPrevistaRecebimento &&
+        row.status !== FinanceiroComissaoStatus.paga
+      ) {
+        resumo.semPrevisao += valor;
+      }
     }
     resumo.aReceber = resumo.pendente + resumo.liberada;
     return {
@@ -1515,6 +1526,7 @@ export class DashboardService {
       pendente: Number(resumo.pendente.toFixed(2)),
       liberada: Number(resumo.liberada.toFixed(2)),
       paga: Number(resumo.paga.toFixed(2)),
+      semPrevisao: Number(resumo.semPrevisao.toFixed(2)),
       vendas: resumo.vendas,
       vgv: Number(resumo.vgv.toFixed(2)),
     };

@@ -429,6 +429,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     );
   }
   try {
+    await ensureComissaoSemPrevisaoSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar a comissão sem previsão.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
     await ensureLeadAtribuicaoSchema(prisma);
   } catch (err) {
     logger.error(
@@ -938,6 +946,13 @@ export async function ensureComissaoParcelasSchema(prisma: PrismaService) {
       ADD COLUMN IF NOT EXISTS "percentualSocios" DECIMAL(7, 4) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS "valorCaixa" DECIMAL(18, 2) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS "valorSocios" DECIMAL(18, 2) NOT NULL DEFAULT 0
+  `);
+}
+
+export async function ensureComissaoSemPrevisaoSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "financeiro_comissoes"
+      ALTER COLUMN "dataPrevistaRecebimento" DROP NOT NULL
   `);
 }
 

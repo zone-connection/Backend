@@ -4174,7 +4174,7 @@ model FinanceiroComissao {
   empreendimento  String                   @default("")
   cliente         String                   @default("")
   dataVenda                 DateTime
-  dataPrevistaRecebimento   DateTime
+  dataPrevistaRecebimento   DateTime?
   vgv                   Decimal                  @db.Decimal(18, 2)
   percentualImobiliaria Decimal                  @db.Decimal(7, 4)
   comissaoBruta         Decimal                  @db.Decimal(18, 2)

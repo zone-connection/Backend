@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -61,8 +62,13 @@ export class UpdateComissaoDto extends PremiacaoComissaoDto {
   empreendimentoId?: string | null;
 
   @IsOptional()
+  @ValidateIf((_, value) => value !== null && value !== undefined && value !== '')
   @IsDateString({}, { message: 'Data prevista de recebimento inválida.' })
   dataPrevistaRecebimento?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  semPrevisao?: boolean;
 
   @IsOptional()
   @Type(() => Number)
