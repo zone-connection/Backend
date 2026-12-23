@@ -35,6 +35,7 @@ import {
 } from '../tenants/tenant-plan';
 import { canImportVendasPlanilha, hasUserModule } from '../common/utils/user-permissions';
 import { prismaTableOrderBy } from '../common/utils/table-sort';
+import { imovelTitulo } from '../captacao/captacao.constants';
 import { CreateDocumentacaoDto } from './dto/create-documentacao.dto';
 import { UpdateDocumentacaoDto } from './dto/update-documentacao.dto';
 import { QueryDocumentacaoDto } from './dto/query-documentacao.dto';
@@ -1040,6 +1041,7 @@ export class DocumentacaoService {
       leadId: string;
       construtoraId?: string | null;
       empreendimentoId?: string | null;
+      imovelId?: string | null;
       nome: string;
       fonte: string;
       origem?: 'lancamento' | 'usado';
@@ -1051,20 +1053,27 @@ export class DocumentacaoService {
         'A ficha guiada na análise não está ativa nesta imobiliária.',
       );
     }
-    const usado = dto.origem === 'usado';
+    const tenantId = requireTenantId(requester);
+    const imovelId = dto.imovelId || null;
+    const empreendimentoDoImovel = imovelId
+      ? await this.espelharImovelNoCatalogo(tenantId, imovelId)
+      : null;
+    const usado = dto.origem === 'usado' || Boolean(imovelId);
     if (!dto.fonte?.trim()) {
       throw new BadRequestException('Informe a fonte.');
     }
-    if (!usado && (!dto.construtoraId || !dto.empreendimentoId)) {
+    if (
+      !usado &&
+      (!dto.construtoraId || !(dto.empreendimentoId || empreendimentoDoImovel))
+    ) {
       throw new BadRequestException(
         'Informe a construtora, o empreendimento e a fonte.',
       );
     }
-    const tenantId = requireTenantId(requester);
     const origem = usado ? 'usado' : 'lancamento';
     const construtoraId = usado ? dto.construtoraId || null : dto.construtoraId!;
     const empreendimentoId = usado
-      ? dto.empreendimentoId || null
+      ? empreendimentoDoImovel || dto.empreendimentoId || null
       : dto.empreendimentoId!;
     const existing = await this.prisma.documentacao.findFirst({
       where: { tenantId, leadId: dto.leadId },
@@ -1103,6 +1112,58 @@ export class DocumentacaoService {
       },
       requester,
     );
+  }
+
+  /** Garante o empreendimento espelho do imóvel usado para gravar na ficha. */
+  private async espelharImovelNoCatalogo(tenantId: string, imovelId: string) {
+    const imovel = await this.prisma.imovel.findFirst({
+      where: { id: imovelId, tenantId },
+      select: {
+        id: true,
+        empreendimentoId: true,
+        tipo: true,
+        logradouro: true,
+        numero: true,
+        bairro: true,
+        cidade: true,
+      },
+    });
+    if (!imovel) {
+      throw new BadRequestException('Imóvel não encontrado.');
+    }
+    if (imovel.empreendimentoId) {
+      const atual = await this.prisma.empreendimento.findFirst({
+        where: { id: imovel.empreendimentoId, tenantId },
+        select: { id: true },
+      });
+      if (atual) return atual.id;
+    }
+    const externalKey = `captacao-imovel-${imovel.id}`;
+    const existente = await this.prisma.empreendimento.findFirst({
+      where: { tenantId, externalKey },
+      select: { id: true },
+    });
+    const empreendimentoId =
+      existente?.id ??
+      (
+        await this.prisma.empreendimento.create({
+          data: {
+            tenantId,
+            externalKey,
+            tags: ['Captação'],
+            ativo: true,
+            visivelNoSite: false,
+            nome: (imovelTitulo(imovel) || 'Imóvel').slice(0, 180),
+            cidade: imovel.cidade.trim() || null,
+          },
+          select: { id: true },
+        })
+      ).id;
+    await this.prisma.imovel.update({
+      where: { id: imovel.id },
+      data: { empreendimentoId },
+    });
+    return empreendimentoId;
   }
 
   private async vendaDiretaAtiva(requester: AuthenticatedUser): Promise<boolean> {
