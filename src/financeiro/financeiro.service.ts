@@ -924,6 +924,7 @@ export class FinanceiroService {
       // Não bloqueia a listagem se a renovação falhar.
     }
     await this.syncTitulosAtrasados(tenantId).catch(() => undefined);
+    await this.agruparTitulosParceladosDeComissao(tenantId).catch(() => undefined);
     return this.prisma.financeiroTitulo
       .findMany({
         where: {
@@ -5091,6 +5092,43 @@ export class FinanceiroService {
     };
   }
 
+  private async agruparTitulosParceladosDeComissao(tenantId: string) {
+    const titulos = await this.prisma.financeiroTitulo.findMany({
+      where: {
+        tenantId,
+        comissaoId: { not: null },
+        parcela: { not: "" },
+      },
+      select: {
+        id: true,
+        comissaoId: true,
+        comissaoPapel: true,
+        grupoParcelasId: true,
+      },
+    });
+    const grupos = new Map<string, typeof titulos>();
+    for (const titulo of titulos) {
+      const chave = `${titulo.comissaoId}|${titulo.comissaoPapel ?? ""}`;
+      const lista = grupos.get(chave) ?? [];
+      lista.push(titulo);
+      grupos.set(chave, lista);
+    }
+    for (const lista of grupos.values()) {
+      if (lista.length < 2) continue;
+      const grupoParcelasId =
+        lista.find((titulo) => titulo.grupoParcelasId)?.grupoParcelasId ??
+        randomUUID();
+      const ids = lista
+        .filter((titulo) => titulo.grupoParcelasId !== grupoParcelasId)
+        .map((titulo) => titulo.id);
+      if (ids.length === 0) continue;
+      await this.prisma.financeiroTitulo.updateMany({
+        where: { tenantId, id: { in: ids } },
+        data: { grupoParcelasId },
+      });
+    }
+  }
+
   private async syncTitulosDaComissao(row: {
     id: string;
     tenantId: string;
@@ -5126,6 +5164,21 @@ export class FinanceiroService {
     );
     const chavePeca = (papel: string | null | undefined, parcela: string) =>
       `${papel ?? ""}|${parcela}`;
+    const existingAntes = await this.prisma.financeiroTitulo.findMany({
+      where: { tenantId: row.tenantId, comissaoId: row.id },
+      select: { comissaoPapel: true, grupoParcelasId: true, parcela: true },
+    });
+    const grupoPorPapel = new Map<string, string>();
+    for (const peca of pecas) {
+      if (!peca.parcela || grupoPorPapel.has(peca.papel)) continue;
+      const existente = existingAntes.find(
+        (titulo) =>
+          titulo.comissaoPapel === peca.papel && titulo.grupoParcelasId,
+      );
+      grupoPorPapel.set(peca.papel, existente?.grupoParcelasId ?? randomUUID());
+    }
+    const grupoDaPeca = (peca: { papel: string; parcela: string }) =>
+      peca.parcela ? (grupoPorPapel.get(peca.papel) ?? null) : null;
     const keep = new Set(
       pecas.map((p) => chavePeca(p.papel, p.parcela)),
     );
@@ -5199,6 +5252,7 @@ export class FinanceiroService {
             dataPagamento,
             comissaoPapel: peca.papel,
             parcela: peca.parcela,
+            grupoParcelasId: grupoDaPeca(peca),
             natureza:
               peca.tipo === FinanceiroTituloTipo.pagar
                 ? FinanceiroDespesaNatureza.variavel
@@ -5252,6 +5306,7 @@ export class FinanceiroService {
               ? FinanceiroTituloStatus.pago
               : FinanceiroTituloStatus.aberto,
             parcela: peca.parcela,
+            grupoParcelasId: grupoDaPeca(peca),
             comissaoId: row.id,
             comissaoPapel: peca.papel,
             natureza:
