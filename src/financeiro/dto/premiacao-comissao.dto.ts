@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import { IsNumber, IsOptional, Max, Min } from 'class-validator';
 
-/** Premiação avulsa: cada percentual incide sobre o saldo da etapa anterior. */
+/** Premiação avulsa: cada percentual incide sobre o valor total. */
 export class PremiacaoComissaoDto {
   @IsOptional()
   @Type(() => Number)

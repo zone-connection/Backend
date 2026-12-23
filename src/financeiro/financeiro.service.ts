@@ -1762,7 +1762,9 @@ export class FinanceiroService {
     const values = this.calculateComissaoDoLancamento(doc.vgv, dto, {
       allowIncomplete: isDraft,
     });
-    const premiacao = this.calculatePremiacao(dto);
+    const premiacao = this.calculatePremiacao(dto, {
+      allowIncomplete: isDraft,
+    });
     const row = await this.prisma.financeiroComissao.create({
       data: {
         tenantId,
@@ -1872,7 +1874,9 @@ export class FinanceiroService {
     const values = this.calculateComissaoDoLancamento(dto.vgv ?? 0, dto, {
       allowIncomplete: isDraft,
     });
-    const premiacao = this.calculatePremiacao(dto);
+    const premiacao = this.calculatePremiacao(dto, {
+      allowIncomplete: isDraft,
+    });
     const hoje = todayIsoBrasil();
     const dataVenda = parseDayStart(dto.dataVenda || hoje);
     let documentacaoId: string | undefined;
@@ -2029,21 +2033,24 @@ export class FinanceiroService {
       },
       { allowIncomplete: isDraft },
     );
-    const premiacao = this.calculatePremiacao({
-      valorPremiacao: dto.valorPremiacao ?? Number(existing.valorPremiacao),
-      percentualPremiacaoCorretor:
-        dto.percentualPremiacaoCorretor ??
-        Number(existing.percentualPremiacaoCorretor),
-      percentualPremiacaoImposto:
-        dto.percentualPremiacaoImposto ??
-        Number(existing.percentualPremiacaoImposto),
-      percentualPremiacaoImobiliaria:
-        dto.percentualPremiacaoImobiliaria ??
-        Number(existing.percentualPremiacaoImobiliaria),
-      percentualPremiacaoGerente:
-        dto.percentualPremiacaoGerente ??
-        Number(existing.percentualPremiacaoGerente),
-    });
+    const premiacao = this.calculatePremiacao(
+      {
+        valorPremiacao: dto.valorPremiacao ?? Number(existing.valorPremiacao),
+        percentualPremiacaoCorretor:
+          dto.percentualPremiacaoCorretor ??
+          Number(existing.percentualPremiacaoCorretor),
+        percentualPremiacaoImposto:
+          dto.percentualPremiacaoImposto ??
+          Number(existing.percentualPremiacaoImposto),
+        percentualPremiacaoImobiliaria:
+          dto.percentualPremiacaoImobiliaria ??
+          Number(existing.percentualPremiacaoImobiliaria),
+        percentualPremiacaoGerente:
+          dto.percentualPremiacaoGerente ??
+          Number(existing.percentualPremiacaoGerente),
+      },
+      { allowIncomplete: isDraft },
+    );
     const row = await this.prisma.financeiroComissao.update({
       where: { id },
       data: {
@@ -4635,38 +4642,63 @@ export class FinanceiroService {
     };
   }
 
-  private calculatePremiacao(input: {
-    valorPremiacao?: number;
-    percentualPremiacaoCorretor?: number;
-    percentualPremiacaoImposto?: number;
-    percentualPremiacaoImobiliaria?: number;
-    percentualPremiacaoGerente?: number;
-  }) {
+  private calculatePremiacao(
+    input: {
+      valorPremiacao?: number;
+      percentualPremiacaoCorretor?: number;
+      percentualPremiacaoImposto?: number;
+      percentualPremiacaoImobiliaria?: number;
+      percentualPremiacaoGerente?: number;
+    },
+    options?: { allowIncomplete?: boolean },
+  ) {
     const decimal = (value: number) => new Prisma.Decimal(value.toString());
     const percent = (value: number) => decimal(value).div(100);
     const money = (value: Prisma.Decimal) => value.toDecimalPlaces(2);
-    let restante = money(
+    const total = money(
       decimal(Math.max(0, Number(input.valorPremiacao) || 0)),
     );
-    const total = restante;
     const percCorretor = Number(input.percentualPremiacaoCorretor) || 0;
     const percImposto = Number(input.percentualPremiacaoImposto) || 0;
     const percImobiliaria = Number(input.percentualPremiacaoImobiliaria) || 0;
     const percGerente = Number(input.percentualPremiacaoGerente) || 0;
+    const somaPercentual =
+      percCorretor + percImposto + percImobiliaria + percGerente;
+    if (
+      total.gt(0) &&
+      !options?.allowIncomplete &&
+      Math.abs(somaPercentual - 100) > 0.0001
+    ) {
+      throw new BadRequestException(
+        'Os percentuais da premiação devem somar 100%.',
+      );
+    }
 
-    const valorPremiacaoCorretor = money(restante.mul(percent(percCorretor)));
-    restante = money(restante.minus(valorPremiacaoCorretor));
-
-    const valorPremiacaoImposto = money(restante.mul(percent(percImposto)));
-    restante = money(restante.minus(valorPremiacaoImposto));
-
-    const valorPremiacaoImobiliaria = money(
-      restante.mul(percent(percImobiliaria)),
+    let valorPremiacaoCorretor = money(total.mul(percent(percCorretor)));
+    let valorPremiacaoImposto = money(total.mul(percent(percImposto)));
+    let valorPremiacaoImobiliaria = money(total.mul(percent(percImobiliaria)));
+    let valorPremiacaoGerente = money(total.mul(percent(percGerente)));
+    let restante = money(
+      total
+        .minus(valorPremiacaoCorretor)
+        .minus(valorPremiacaoImposto)
+        .minus(valorPremiacaoImobiliaria)
+        .minus(valorPremiacaoGerente),
     );
-    restante = money(restante.minus(valorPremiacaoImobiliaria));
-
-    const valorPremiacaoGerente = money(restante.mul(percent(percGerente)));
-    restante = money(restante.minus(valorPremiacaoGerente));
+    if (Math.abs(somaPercentual - 100) <= 0.0001 && !restante.eq(0)) {
+      if (percGerente > 0) {
+        valorPremiacaoGerente = money(valorPremiacaoGerente.plus(restante));
+      } else if (percImobiliaria > 0) {
+        valorPremiacaoImobiliaria = money(
+          valorPremiacaoImobiliaria.plus(restante),
+        );
+      } else if (percImposto > 0) {
+        valorPremiacaoImposto = money(valorPremiacaoImposto.plus(restante));
+      } else {
+        valorPremiacaoCorretor = money(valorPremiacaoCorretor.plus(restante));
+      }
+      restante = money(decimal(0));
+    }
 
     return {
       valorPremiacao: total,
