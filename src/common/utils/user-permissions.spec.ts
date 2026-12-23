@@ -72,9 +72,13 @@ describe('permissões por usuário', () => {
     assert.deepEqual(modulesForApiPath('/captacao/proprietarios'), ['imoveis']);
     assert.deepEqual(modulesForApiPath('/captacao/imoveis'), ['imoveis']);
     assert.deepEqual(modulesForApiPath('/captacao'), ['captacao']);
-    assert.deepEqual(modulesForApiPath('/imoveis-usados'), ['imoveisUsados']);
+    assert.deepEqual(modulesForApiPath('/imoveis-usados'), [
+      'imoveisUsados',
+      'propostas',
+    ]);
     assert.deepEqual(modulesForApiPath('/imoveis-usados/interessados'), [
       'imoveisUsados',
+      'propostas',
     ]);
     assert.deepEqual(modulesForApiPath('/portal-proprietario/imoveis'), []);
     assert.deepEqual(modulesForApiPath('/portal-parceiros/imoveis'), []);

@@ -42,6 +42,15 @@ describe('módulos de operação no plano', () => {
     assert.equal(next.comercial, true);
   });
 
+  it('preserva venda de usados ativa ao normalizar', () => {
+    const next = normalizeModulesForPlano(TenantPlano.prata, {
+      imoveisUsados: true,
+    });
+    assert.equal(next.imoveisUsados, true);
+    assert.equal(next.locacao, false);
+    assert.equal(next.parcerias, false);
+  });
+
   it('preserva ocultar Clientes para os usuários, sem afetar o admin', () => {
     const next = normalizeModulesForPlano(TenantPlano.ouro, {
       hideClientesNav: true,

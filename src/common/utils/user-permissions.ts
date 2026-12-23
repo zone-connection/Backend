@@ -661,7 +661,7 @@ export function modulesForApiPath(rawPath: string, method?: string): string[] {
   if (path.startsWith('portal-proprietario')) return [];
   if (path.startsWith('portal-parceiros')) return [];
   if (path.startsWith('parcerias')) return ['parcerias'];
-  if (path.startsWith('imoveis-usados')) return ['imoveisUsados'];
+  if (path.startsWith('imoveis-usados')) return ['imoveisUsados', 'propostas'];
   if (
     path.startsWith('empreendimentos') ||
     path === 'imoveis' ||

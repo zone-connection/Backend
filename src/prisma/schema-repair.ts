@@ -516,6 +516,39 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
       err instanceof Error ? err.stack : err,
     );
   }
+  try {
+    await ensureImoveisUsadosPropostaSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível religar a venda de usados nas propostas.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+}
+
+/**
+ * A proposta de usado grava o interessado em /imoveis-usados.
+ * Religa a operação uma vez nos tenants que já usam propostas ou captação.
+ */
+export async function ensureImoveisUsadosPropostaSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    UPDATE "tenants" AS t
+    SET modules = COALESCE(t.modules, '{}'::jsonb)
+      || jsonb_build_object(
+           'imoveisUsados', true,
+           'imoveisUsadosPropostaRepair', true
+         )
+    WHERE COALESCE((t.modules ->> 'imoveisUsadosPropostaRepair')::boolean, false) = false
+      AND (
+        COALESCE((t.modules ->> 'imoveisUsados')::boolean, false) = true
+        OR COALESCE((t.modules ->> 'captacao')::boolean, false) = true
+        OR COALESCE((t.modules ->> 'propostas')::boolean, true) = true
+        OR EXISTS (SELECT 1 FROM "imoveis" i WHERE i."tenantId" = t.id)
+        OR EXISTS (SELECT 1 FROM "vendas_usado" v WHERE v."tenantId" = t.id)
+        OR EXISTS (SELECT 1 FROM "interessados_usado" iu WHERE iu."tenantId" = t.id)
+        OR EXISTS (SELECT 1 FROM "venda_usado_propostas" p WHERE p."tenantId" = t.id)
+      )
+  `);
 }
 
 export async function ensurePropostaOrdemSchema(prisma: PrismaService) {
