@@ -334,7 +334,7 @@ export class UpdatePropostaDto {
   @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== undefined)
   @Transform(toOptionalMoney)
-  @IsNumber({}, { message: "Parcela Caixa inválida." })
+  @IsNumber({}, { message: "Parcela de Financiamento inválida." })
   @Min(0)
   parcelaCaixa?: number | null;
 
