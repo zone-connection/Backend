@@ -260,6 +260,72 @@ describe('VendaUsadoFluxoService — propostas', () => {
     });
   });
 
+  it('guarda sinais, intercaladas e financiamento da proposta de usado', async () => {
+    let fichaSalva: unknown;
+    const service = new VendaUsadoFluxoService({
+      interessadoUsado: {
+        findFirst: async () => ({ id: 'n1', nome: 'João' }),
+      },
+      user: {
+        findFirst: async () => ({ id: 'u1' }),
+      },
+      $transaction: async (fn: (tx: unknown) => Promise<string>) =>
+        fn({
+          vendaUsadoProposta: {
+            create: async ({ data }: { data: { ficha: unknown } }) => {
+              fichaSalva = data.ficha;
+              return { id: 'p1' };
+            },
+          },
+          vendaUsadoNegociacao: {
+            create: async () => ({ id: 'neg1' }),
+          },
+          vendaUsadoNegociacaoMovimento: {
+            create: async () => ({ id: 'm1' }),
+          },
+        }),
+      vendaUsadoProposta: {
+        findFirst: async () => ({
+          id: 'p1',
+          valor: 470000,
+          entrada: 20000,
+          valorFinanciamento: 300000,
+          ficha: fichaSalva,
+          interessado: { id: 'n1', nome: 'João' },
+          responsavel: { id: 'u1', name: 'Maria' },
+          negociacao: null,
+        }),
+      },
+    } as never);
+
+    await service.createProposta(
+      null,
+      {
+        interessadoId: 'n1',
+        responsavelId: 'u1',
+        valor: 470000,
+        entrada: 20000,
+        valorFinanciamento: 300000,
+        ficha: {
+          sinais: [20000],
+          sinaisNomes: ['Sinal'],
+          intercaladas: [30000, 30000, 30000, 30000, 30000],
+          intercaladasTipo: 'Parcelas com o proprietário',
+          financiamento: '300.000,00',
+        },
+      },
+      user(),
+    );
+
+    assert.deepEqual(fichaSalva, {
+      sinais: [20000],
+      sinaisNomes: ['Sinal'],
+      intercaladas: [30000, 30000, 30000, 30000, 30000],
+      intercaladasTipo: 'Parcelas com o proprietário',
+      financiamento: '300.000,00',
+    });
+  });
+
   it('recusa proposta em imóvel indisponível', async () => {
     const service = new VendaUsadoFluxoService({
       vendaUsado: {

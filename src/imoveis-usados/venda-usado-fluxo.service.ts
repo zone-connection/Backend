@@ -41,26 +41,43 @@ const visitaInclude = {
   responsavel: { select: { id: true, name: true } },
 } as const;
 
+function fichaPropostaValor(item: unknown, depth = 0): unknown {
+  if (depth > 3 || item == null) return undefined;
+  if (typeof item === 'boolean') return item ? '1' : undefined;
+  if (typeof item === 'number' && Number.isFinite(item)) return item;
+  if (typeof item === 'string') {
+    const texto = item.trim().slice(0, 2000);
+    return texto || undefined;
+  }
+  if (Array.isArray(item)) {
+    const lista = item
+      .slice(0, 360)
+      .map((valor) => fichaPropostaValor(valor, depth + 1))
+      .filter((valor) => valor !== undefined);
+    return lista.length ? lista : undefined;
+  }
+  if (typeof item === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, valor] of Object.entries(item as Record<string, unknown>).slice(
+      0,
+      40,
+    )) {
+      const limpo = fichaPropostaValor(valor, depth + 1);
+      if (limpo !== undefined) out[key.slice(0, 40)] = limpo;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+  return undefined;
+}
+
 function fichaProposta(
   value?: Record<string, unknown>,
 ): Prisma.InputJsonValue | undefined {
   if (!value) return undefined;
-  const out: Record<string, string> = {};
-  for (const [key, item] of Object.entries(value)) {
-    const chave = key.slice(0, 40);
-    if (typeof item === 'boolean') {
-      if (item) out[chave] = '1';
-      continue;
-    }
-    if (typeof item === 'number' && Number.isFinite(item)) {
-      out[chave] = String(item).slice(0, 500);
-      continue;
-    }
-    if (typeof item !== 'string') continue;
-    const texto = item.trim().slice(0, 500);
-    if (texto) out[chave] = texto;
-  }
-  return Object.keys(out).length ? out : undefined;
+  const limpo = fichaPropostaValor(value);
+  return limpo && typeof limpo === 'object' && !Array.isArray(limpo)
+    ? (limpo as Prisma.InputJsonValue)
+    : undefined;
 }
 
 const propostaInclude = {
