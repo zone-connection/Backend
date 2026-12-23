@@ -232,8 +232,17 @@ export class EmpreendimentosService {
       this.prisma.imovel.findMany({
         where: {
           tenantId: tenant.id,
-          empreendimentoId: { not: null },
-          empreendimento: { visivelNoSite: true, ativo: true },
+          OR: [
+            { visivelNoSite: true },
+            {
+              empreendimentoId: { not: null },
+              empreendimento: {
+                visivelNoSite: true,
+                ativo: true,
+                NOT: { externalKey: { startsWith: "captacao-imovel-" } },
+              },
+            },
+          ],
         },
         select: this.publicImovelSelect(),
         orderBy: { updatedAt: "desc" },
@@ -259,8 +268,17 @@ export class EmpreendimentosService {
       where: {
         id,
         tenantId: tenant.id,
-        empreendimentoId: { not: null },
-        empreendimento: { visivelNoSite: true, ativo: true },
+        OR: [
+          { visivelNoSite: true },
+          {
+            empreendimentoId: { not: null },
+            empreendimento: {
+              visivelNoSite: true,
+              ativo: true,
+              NOT: { externalKey: { startsWith: "captacao-imovel-" } },
+            },
+          },
+        ],
       },
       select: this.publicImovelSelect(),
     });
@@ -292,6 +310,7 @@ export class EmpreendimentosService {
       suites: true,
       banheiros: true,
       vagas: true,
+      valor: true,
       fotoUrl: true,
       fotos: {
         select: { url: true, sortOrder: true },
@@ -450,10 +469,11 @@ export class EmpreendimentosService {
       .filter(Boolean)
       .join(", ");
     const area = item.area == null ? null : Number(item.area);
-    const preco =
+    const precoUsado =
       item.vendaUsado?.precoVenda == null
         ? null
         : Number(item.vendaUsado.precoVenda);
+    const preco = precoUsado ?? item.valor ?? null;
     return {
       kind: "imovel" as const,
       id: item.id,

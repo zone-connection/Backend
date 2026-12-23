@@ -2941,6 +2941,8 @@ model Imovel {
   fotoPublicId    String?
   fotos           ImovelFoto[]
 
+  /// Visível no catálogo público do site do tenant.
+  visivelNoSite Boolean @default(false)
   /// Visível na vitrine do portal de corretores parceiros (sem dados do dono).
   liberadoParaParceria Boolean @default(false)
   interessesParceria   ParceriaInteresse[]

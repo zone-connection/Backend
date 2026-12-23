@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   Optional,
@@ -13,6 +14,7 @@ import {
   OportunidadeCaptacaoStatus,
   PessoaTipo,
   Prisma,
+  Role,
   UserStatus,
   VendaUsadoHistoricoTipo,
 } from '@prisma/client';
@@ -359,6 +361,15 @@ export class CaptacaoService {
       where: { id, tenantId },
     });
     if (!current) throw new NotFoundException('Imóvel não encontrado.');
+    if (
+      dto.visivelNoSite !== undefined &&
+      user.role !== Role.admin &&
+      user.role !== Role.super_admin
+    ) {
+      throw new ForbiddenException(
+        'Apenas administradores podem publicar imóveis no site.',
+      );
+    }
     if (dto.proprietarioId) {
       await this.requireProprietario(dto.proprietarioId, tenantId);
     }
@@ -413,10 +424,26 @@ export class CaptacaoService {
         ...(dto.valorCondominio !== undefined
           ? { valorCondominio: dto.valorCondominio }
           : {}),
+        ...(dto.visivelNoSite !== undefined
+          ? { visivelNoSite: dto.visivelNoSite }
+          : {}),
       },
       include: imovelInclude,
     });
-    const ligado = await this.sincronizarCatalogoSeLigado(updated);
+    const ligado =
+      dto.visivelNoSite === true
+        ? await this.espelharNoCatalogo(updated)
+        : await this.sincronizarCatalogoSeLigado(updated);
+    if (dto.visivelNoSite !== undefined && ligado.empreendimentoId) {
+      await this.prisma.empreendimento.updateMany({
+        where: {
+          id: ligado.empreendimentoId,
+          tenantId,
+          externalKey: `captacao-imovel-${ligado.id}`,
+        },
+        data: { visivelNoSite: dto.visivelNoSite },
+      });
+    }
     return this.exposeImovel(ligado);
   }
 

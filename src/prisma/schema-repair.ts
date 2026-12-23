@@ -477,6 +477,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     );
   }
   try {
+    await ensureImovelVisivelNoSiteSchema(prisma);
+  } catch (err) {
+    logger.error(
+      'Não foi possível alinhar a visibilidade dos imóveis no site.',
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
     await ensureMetaRhFormsSchema(prisma);
   } catch (err) {
     logger.error(
@@ -668,6 +676,30 @@ export async function ensureCatalogCcaEmailSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(
     `ALTER TABLE "catalog_items" ADD COLUMN IF NOT EXISTS "email" TEXT`,
   );
+}
+
+export async function ensureImovelVisivelNoSiteSchema(prisma: PrismaService) {
+  const existing = await prisma.$queryRawUnsafe<Array<{ exists: boolean }>>(
+    `SELECT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'imoveis'
+        AND column_name = 'visivelNoSite'
+    ) AS "exists"`,
+  );
+  const already = Boolean(existing[0]?.exists);
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "imoveis" ADD COLUMN IF NOT EXISTS "visivelNoSite" BOOLEAN NOT NULL DEFAULT false`,
+  );
+  if (already) return;
+  await prisma.$executeRawUnsafe(`
+    UPDATE "imoveis" AS i
+    SET "visivelNoSite" = true
+    FROM "empreendimentos" AS e
+    WHERE i."empreendimentoId" = e.id
+      AND e."externalKey" LIKE 'captacao-imovel-%'
+      AND e."visivelNoSite" = true
+  `);
 }
 
 export async function ensureIntegracaoChamadaSchema(prisma: PrismaService) {
