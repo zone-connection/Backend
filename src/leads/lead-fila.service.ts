@@ -149,14 +149,12 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
     this.assertGestor(user);
     const tenantId = requireTenantId(user);
     const config = await this.ensureConfig(tenantId);
-    if (config.ativa) {
-      await this.processarPool();
-    }
+    // A roleta já corre a cada 30s. Abrir o painel só lê a fila.
     const inicio = de ? new Date(de) : startOfMonth();
     const fim = ate ? new Date(ate) : new Date();
     const periodo = { gte: inicio, lte: fim };
 
-    const [membros, atribuidos, falhas, semResponsavel, porCargo] =
+    const [membros, distribuidos, falhas, semResponsavel, porCargo] =
       await Promise.all([
         this.prisma.leadFilaMembro.findMany({
           where: { configId: config.id },
@@ -176,13 +174,12 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
             },
           },
         }),
-        this.prisma.leadFilaEvento.findMany({
+        this.prisma.leadFilaEvento.count({
           where: {
             configId: config.id,
             tipo: LeadFilaEventoTipo.atribuicao,
             createdAt: periodo,
           },
-          select: { userId: true },
         }),
         this.prisma.leadFilaEvento.count({
           where: {
@@ -212,9 +209,9 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
       ]);
 
     const recebidos = new Map<string, number>();
-    for (const row of atribuidos) {
+    for (const row of porCargo) {
       if (!row.userId) continue;
-      recebidos.set(row.userId, (recebidos.get(row.userId) ?? 0) + 1);
+      recebidos.set(row.userId, row._count._all);
     }
 
     const ativos = membros.filter(
@@ -243,7 +240,7 @@ export class LeadFilaService implements OnModuleInit, OnModuleDestroy {
       redistribuirMinutos: config.redistribuirMinutos,
       ativos: ativos.length,
       inativos: membros.length - ativos.length,
-      distribuidos: atribuidos.length,
+      distribuidos,
       falhas,
       semResponsavel,
       porCargo: cargoCount,
