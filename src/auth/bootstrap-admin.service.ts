@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Role, UserStatus } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
+import { nextUserCodigo } from '../common/utils/user-codigo';
 
 const SALT_ROUNDS = 12;
 
@@ -89,6 +90,7 @@ export class BootstrapAdminService implements OnModuleInit {
           status: UserStatus.ativo,
           tenantId: null,
           cargo: 'Super Administrador',
+          codigo: await nextUserCodigo(this.prisma, null),
         },
       });
     }

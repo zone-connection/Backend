@@ -1,0 +1,2 @@
+ALTER TABLE "leads" ADD COLUMN "temConjuge" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "leads" ADD COLUMN "conjuge" JSONB;
