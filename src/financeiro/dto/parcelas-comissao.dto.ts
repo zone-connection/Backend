@@ -1,15 +1,18 @@
-import { Type } from 'class-transformer';
+import { Type } from "class-transformer";
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
+  IsDateString,
   IsInt,
   IsNumber,
   IsOptional,
   Max,
   Min,
+  ValidateIf,
   ValidateNested,
-} from 'class-validator';
-import { MAX_PARCELAS_COMISSAO } from '../comissao-parcelas.util';
+} from "class-validator";
+import { MAX_PARCELAS_COMISSAO } from "../comissao-parcelas.util";
 
 export class ParcelaComissaoDto {
   @IsOptional()
@@ -67,6 +70,17 @@ export class ParcelaComissaoDto {
   @Min(0)
   @Max(100)
   percentualSocios?: number;
+
+  @IsOptional()
+  @ValidateIf(
+    (_, value) => value !== null && value !== undefined && value !== "",
+  )
+  @IsDateString({}, { message: "Vencimento da parcela inválido." })
+  vencimento?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  semPrevisao?: boolean;
 }
 
 export class ParcelasComissaoDto {

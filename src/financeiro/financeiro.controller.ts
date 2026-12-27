@@ -46,6 +46,7 @@ import { UpdateRecebimentoTipoDto } from "./dto/update-recebimento-tipo.dto";
 import { UpdateTituloDto } from "./dto/update-titulo.dto";
 import { UpdateTitulosGrupoDto } from "./dto/update-titulos-grupo.dto";
 import { UpdateComissaoDto } from "./dto/update-comissao.dto";
+import { PagarParcelaComissaoDto } from "./dto/pagar-parcela-comissao.dto";
 import { RenovarDespesasDto } from "./dto/renovar-despesas.dto";
 import { RenovarRecebimentosDto } from "./dto/renovar-recebimentos.dto";
 import { FinanceiroService } from "./financeiro.service";
@@ -223,7 +224,8 @@ export class FinanceiroController {
     @CurrentUser() requester: AuthenticatedUser,
     @Query("tipo") tipo?: FinanceiroTituloTipo,
     @Query("grupoParcelasId") grupoParcelasId?: string,
-    @Query("origem") origem?: "normal" | "contrato" | "comissao" | "sem_comissao",
+    @Query("origem")
+    origem?: "normal" | "contrato" | "comissao" | "sem_comissao",
   ) {
     return this.financeiroService.listTitulos(
       requester,
@@ -339,7 +341,14 @@ export class FinanceiroController {
   }
 
   @Get("comissoes")
-  @Roles(Role.admin, Role.gerente, Role.corretor, Role.treinee, Role.super_admin, Role.financeiro)
+  @Roles(
+    Role.admin,
+    Role.gerente,
+    Role.corretor,
+    Role.treinee,
+    Role.super_admin,
+    Role.financeiro,
+  )
   listComissoes(@CurrentUser() requester: AuthenticatedUser) {
     return this.financeiroService.listComissoes(requester);
   }
@@ -360,6 +369,22 @@ export class FinanceiroController {
     @CurrentUser() requester: AuthenticatedUser,
   ) {
     return this.financeiroService.createComissaoComVendaAvulsa(dto, requester);
+  }
+
+  @Post("comissoes/:id/parcelas/:numero/pagar")
+  @Roles(Role.admin, Role.super_admin, Role.financeiro)
+  pagarParcelaComissao(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("numero") numero: string,
+    @Body() dto: PagarParcelaComissaoDto,
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.financeiroService.pagarParcelaComissao(
+      id,
+      Number(numero),
+      dto,
+      requester,
+    );
   }
 
   @Patch("comissoes/:id")

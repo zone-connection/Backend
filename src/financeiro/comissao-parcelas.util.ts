@@ -21,7 +21,7 @@ function roundPercent(value: number) {
 export function percentuaisIguaisParcelas(quantidade: number): number[] {
   const qtd = Math.max(1, Math.floor(quantidade) || 1);
   if (qtd === 1) return [100];
-  const base = Math.floor((10000 / qtd)) / 100;
+  const base = Math.floor(10000 / qtd) / 100;
   const percentuais = Array.from({ length: qtd }, () => base);
   const somaParcial = roundPercent(base * (qtd - 1));
   percentuais[qtd - 1] = roundPercent(100 - somaParcial);
@@ -64,8 +64,7 @@ export function validarParcelasRecebimento(
     quantidadeParcelas == null ? undefined : Number(quantidadeParcelas);
   const lista = parcelas ?? [];
   const quantidade =
-    quantidadeInformada ??
-    (lista.length > 0 ? lista.length : 1);
+    quantidadeInformada ?? (lista.length > 0 ? lista.length : 1);
 
   if (!Number.isInteger(quantidade) || quantidade < 1) {
     return { ok: false, message: "Informe a quantidade de parcelas." };
@@ -119,4 +118,73 @@ export function ratearValorPelasParcelas(
   percentuais: number[],
 ): number[] {
   return valoresDasParcelas(valor, percentuais);
+}
+
+export function rotuloParcelaTitulo(numero: number, total: number): string {
+  return total > 1 ? `${numero}/${total}` : "";
+}
+
+export function addMonthsIsoDate(iso: string, months: number): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + months, d));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+export function vencimentoPadraoParcela(
+  baseIso: string | null | undefined,
+  index: number,
+): string | null {
+  if (!baseIso) return null;
+  return addMonthsIsoDate(baseIso.slice(0, 10), index);
+}
+
+export type TituloParcelaResumo = {
+  tipo: string;
+  parcela?: string | null;
+  status: string;
+  dataPagamento?: string | Date | null;
+};
+
+export type StatusParcelaComissao = "pendente" | "atrasado" | "paga";
+
+export function statusDaParcelaComissao(
+  titulos: TituloParcelaResumo[],
+  numero: number,
+  total: number,
+  hojeIso: string,
+  vencimentoIso?: string | null,
+): {
+  status: StatusParcelaComissao;
+  dataPagamento: string | null;
+} {
+  const rotulo = rotuloParcelaTitulo(numero, total);
+  const receber = titulos.filter(
+    (titulo) => titulo.tipo === "receber" && (titulo.parcela ?? "") === rotulo,
+  );
+  if (receber.length === 0) {
+    return { status: "pendente", dataPagamento: null };
+  }
+  const pagos = receber.filter((titulo) => titulo.status === "pago");
+  if (pagos.length === receber.length) {
+    const datas = pagos
+      .map((titulo) =>
+        titulo.dataPagamento ? String(titulo.dataPagamento).slice(0, 10) : null,
+      )
+      .filter((value): value is string => Boolean(value))
+      .sort();
+    return {
+      status: "paga",
+      dataPagamento: datas[datas.length - 1] ?? null,
+    };
+  }
+  const atrasada =
+    receber.some((titulo) => titulo.status === "atrasado") ||
+    Boolean(vencimentoIso && vencimentoIso.slice(0, 10) < hojeIso);
+  return {
+    status: atrasada ? "atrasado" : "pendente",
+    dataPagamento: null,
+  };
 }

@@ -1,18 +1,14 @@
-import { Logger } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import type { PrismaService } from './prisma.service';
-import { ensureLembretesPessoaisSchema } from '../lembretes/lembretes.schema';
-import { ensureCrmComercialSchema } from '../crm-comercial/crm-comercial.schema';
+import { Logger } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import type { PrismaService } from "./prisma.service";
+import { ensureLembretesPessoaisSchema } from "../lembretes/lembretes.schema";
+import { ensureCrmComercialSchema } from "../crm-comercial/crm-comercial.schema";
 
-const logger = new Logger('SchemaRepair');
+const logger = new Logger("SchemaRepair");
 
 export function isMissingDatabaseObject(err: unknown): boolean {
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
-    return (
-      err.code === 'P2021' ||
-      err.code === 'P2022' ||
-      err.code === 'P2010'
-    );
+    return err.code === "P2021" || err.code === "P2022" || err.code === "P2010";
   }
   const message = err instanceof Error ? err.message : String(err);
   return /does not exist|não existe|Unknown (?:column|table|arg)|column .* does not exist/i.test(
@@ -368,7 +364,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureRoletaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema da roleta.',
+      "Não foi possível alinhar o schema da roleta.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -376,7 +372,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensurePosVendaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema de pós-venda.',
+      "Não foi possível alinhar o schema de pós-venda.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -384,7 +380,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureOperacaoSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema de histórico e atividade.',
+      "Não foi possível alinhar o schema de histórico e atividade.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -392,7 +388,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureCentraisSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar implantação, suporte e melhorias.',
+      "Não foi possível alinhar implantação, suporte e melhorias.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -400,7 +396,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureLembretesPessoaisSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema de lembretes.',
+      "Não foi possível alinhar o schema de lembretes.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -408,7 +404,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureMfaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar a autenticação em duas etapas.',
+      "Não foi possível alinhar a autenticação em duas etapas.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -416,7 +412,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureComissaoIssSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o ISS da comissão.',
+      "Não foi possível alinhar o ISS da comissão.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -424,7 +420,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureComissaoParcelasSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o parcelamento da comissão.',
+      "Não foi possível alinhar o parcelamento da comissão.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -432,7 +428,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureComissaoSemPrevisaoSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar a comissão sem previsão.',
+      "Não foi possível alinhar a comissão sem previsão.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -440,7 +436,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureLeadAtribuicaoSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o histórico de distribuição do lead.',
+      "Não foi possível alinhar o histórico de distribuição do lead.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -448,7 +444,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureLeadInscricaoSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o histórico de inscrições de campanha.',
+      "Não foi possível alinhar o histórico de inscrições de campanha.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -456,7 +452,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureAssinaturaAvisosSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar os avisos de assinatura.',
+      "Não foi possível alinhar os avisos de assinatura.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -464,7 +460,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureIntegracaoChamadaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema de chamadas da integração.',
+      "Não foi possível alinhar o schema de chamadas da integração.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -472,7 +468,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureConstrutoraCepSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o CEP das construtoras.',
+      "Não foi possível alinhar o CEP das construtoras.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -480,7 +476,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureConstrutoraEmailSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o e-mail das construtoras.',
+      "Não foi possível alinhar o e-mail das construtoras.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -488,7 +484,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureCatalogCcaEmailSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o e-mail dos CCAs.',
+      "Não foi possível alinhar o e-mail dos CCAs.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -496,7 +492,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureConstrutoraCcasSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar os CCAs das construtoras.',
+      "Não foi possível alinhar os CCAs das construtoras.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -504,7 +500,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureImovelVisivelNoSiteSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar a visibilidade dos imóveis no site.',
+      "Não foi possível alinhar a visibilidade dos imóveis no site.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -512,7 +508,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureMetaRhFormsSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar os formulários Meta do RH.',
+      "Não foi possível alinhar os formulários Meta do RH.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -520,7 +516,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureMetaFormEquipesSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar os formulários Meta das equipes.',
+      "Não foi possível alinhar os formulários Meta das equipes.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -528,7 +524,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureCrmComercialSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o CRM Comercial.',
+      "Não foi possível alinhar o CRM Comercial.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -536,7 +532,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensurePropostaOrdemSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar a ordem dos valores da proposta.',
+      "Não foi possível alinhar a ordem dos valores da proposta.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -544,7 +540,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureImoveisUsadosPropostaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível religar a venda de usados nas propostas.',
+      "Não foi possível religar a venda de usados nas propostas.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -966,7 +962,9 @@ export async function ensureComissaoParcelasSchema(prisma: PrismaService) {
       ADD COLUMN IF NOT EXISTS "percentualCaixa" DECIMAL(7, 4) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS "percentualSocios" DECIMAL(7, 4) NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS "valorCaixa" DECIMAL(18, 2) NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS "valorSocios" DECIMAL(18, 2) NOT NULL DEFAULT 0
+      ADD COLUMN IF NOT EXISTS "valorSocios" DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "vencimento" TIMESTAMP(3),
+      ADD COLUMN IF NOT EXISTS "semPrevisao" BOOLEAN NOT NULL DEFAULT false
   `);
 }
 
@@ -1061,4 +1059,3 @@ export async function ensureLeadInscricaoSchema(prisma: PrismaService) {
     END $$
   `);
 }
-

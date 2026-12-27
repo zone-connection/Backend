@@ -4243,6 +4243,8 @@ model FinanceiroComissaoParcela {
   percentualSocios      Decimal @default(0) @db.Decimal(7, 4)
   valorCaixa            Decimal @default(0) @db.Decimal(18, 2)
   valorSocios           Decimal @default(0) @db.Decimal(18, 2)
+  vencimento DateTime?
+  semPrevisao Boolean           @default(false)
   createdAt  DateTime           @default(now())
   updatedAt  DateTime           @updatedAt
 
