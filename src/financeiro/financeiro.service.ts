@@ -1709,6 +1709,9 @@ export class FinanceiroService {
       orderBy: { dataVenda: "desc" },
       include: {
         notaFiscal: true,
+        documentacao: {
+          select: { construtora: { select: { nome: true } } },
+        },
         parcelas: { orderBy: { numero: "asc" } },
         titulos: {
           select: {
@@ -4509,6 +4512,10 @@ export class FinanceiroService {
         dataPagamento: Date | string | null;
         comissaoPapel: string | null;
       }>;
+      documentacao?: {
+        construtora?: { nome: string } | null;
+      } | null;
+      notaFiscal?: { construtora?: string | null } | null;
     },
     requester: AuthenticatedUser,
   ) {
@@ -4622,9 +4629,19 @@ export class FinanceiroService {
               ).dataPagamento,
             },
           ];
-    const { parcelas: _parcelas, titulos: _titulos, ...comissao } = row;
+    const {
+      parcelas: _parcelas,
+      titulos: _titulos,
+      documentacao: _documentacao,
+      notaFiscal: _notaFiscal,
+      ...comissao
+    } = row;
     const result = {
       ...comissao,
+      construtora:
+        row.documentacao?.construtora?.nome?.trim() ||
+        row.notaFiscal?.construtora?.trim() ||
+        "",
       dataVenda: isoDateOnly(row.dataVenda),
       dataPrevistaRecebimento: row.dataPrevistaRecebimento
         ? isoDateOnly(row.dataPrevistaRecebimento)
@@ -5821,6 +5838,10 @@ export class FinanceiroService {
     return this.prisma.financeiroComissao.findFirstOrThrow({
       where: { id, tenantId },
       include: {
+        notaFiscal: true,
+        documentacao: {
+          select: { construtora: { select: { nome: true } } },
+        },
         parcelas: { orderBy: { numero: "asc" } },
         titulos: {
           select: {
