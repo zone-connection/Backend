@@ -27,6 +27,7 @@ function memoria(flag: boolean) {
     { type: CatalogType.documentacao_status2, label: 'Vendido' },
   ];
   const prisma = {
+    $executeRawUnsafe: async () => 0,
     tenant: {
       findUnique: async () => ({
         plano: TenantPlano.ouro,
@@ -127,6 +128,31 @@ describe('ficha guiada na análise', () => {
         ),
       /fonte/,
     );
+    await assert.rejects(
+      () =>
+        service.abrirFichaGuiada(
+          { ...entrada, construtoraId: '', empreendimentoId: '' },
+          pessoa({ id: 'corretor-1', role: Role.corretor }),
+        ),
+      /construtora/,
+    );
+  });
+
+  it('abre ficha de imóvel usado sem construtora e sem empreendimento', async () => {
+    const { service } = memoria(true);
+    const created = await service.abrirFichaGuiada(
+      {
+        leadId: 'lead-1',
+        nome: 'Mariana',
+        fonte: 'Outro',
+        origem: 'usado',
+      },
+      pessoa({ id: 'corretor-1', role: Role.corretor }),
+    );
+    assert.equal(created.origem, 'usado');
+    assert.equal(created.construtoraId, null);
+    assert.equal(created.empreendimentoId, null);
+    assert.equal(created.fonte, 'Outro');
   });
 
   it('cria a ficha com data, autor, gerente e status iniciais', async () => {

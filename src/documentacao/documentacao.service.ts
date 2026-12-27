@@ -35,6 +35,7 @@ import {
 } from '../tenants/tenant-plan';
 import { canImportVendasPlanilha, hasUserModule } from '../common/utils/user-permissions';
 import { prismaTableOrderBy } from '../common/utils/table-sort';
+import { imovelTitulo } from '../captacao/captacao.constants';
 import { CreateDocumentacaoDto } from './dto/create-documentacao.dto';
 import { UpdateDocumentacaoDto } from './dto/update-documentacao.dto';
 import { QueryDocumentacaoDto } from './dto/query-documentacao.dto';
@@ -343,10 +344,23 @@ export class DocumentacaoService {
 
   async create(dto: CreateDocumentacaoDto, requester: AuthenticatedUser) {
     const guided = await this.fichaGuiadaAtiva(requester);
+    const criarLiberado = hasModuleVerb(
+      requester.role,
+      requester.permissions,
+      'documentacao',
+      'create',
+    );
+    const criarExplicito =
+      requester.permissions?.actions?.['documentacao.create'] === true;
+    if (!guided && !criarLiberado) {
+      throw new ForbiddenException(
+        'Você não tem permissão para cadastrar documentação.',
+      );
+    }
     if (
       requester.role === Role.corretor &&
       !guided &&
-      !hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'create')
+      !criarExplicito
     ) {
       throw new ForbiddenException(
         'Corretores não cadastram documentação. Encaminhe o lead para análise.',
@@ -678,18 +692,22 @@ export class DocumentacaoService {
 
     await this.assertCanView(id, tenantId, requester);
     const guided = await this.fichaGuiadaAtiva(requester);
-    const porPermissao = hasModuleVerb(
-      requester.role,
-      requester.permissions,
-      'documentacao',
-      'edit',
-    );
-    const allowed =
-      requester.role === Role.admin ||
-      requester.role === Role.analista ||
-      requester.role === Role.gerente ||
-      porPermissao ||
-      (guided && existing.autorId === requester.id);
+    const porPermissao =
+      hasModuleVerb(
+        requester.role,
+        requester.permissions,
+        'documentacao',
+        'edit',
+      ) ||
+      hasModuleVerb(requester.role, requester.permissions, 'vendas', 'edit');
+    const editarExplicito =
+      requester.permissions?.actions?.['documentacao.edit'] === true ||
+      requester.permissions?.actions?.['vendas.edit'] === true;
+    const allowed = guided
+      ? requester.role === Role.super_admin ||
+        existing.autorId === requester.id ||
+        editarExplicito
+      : requester.role === Role.super_admin || porPermissao;
     if (!allowed) {
       throw new ForbiddenException(
         guided
@@ -1017,14 +1035,16 @@ export class DocumentacaoService {
     return modules[FICHA_ANALISE_GUIADA_KEY] === true;
   }
 
-  /** Cria a ficha ao entrar na análise, com construtora e empreendimento obrigatórios. */
+  /** Cria a ficha ao entrar na análise. Usado dispensa construtora e empreendimento. */
   async abrirFichaGuiada(
     dto: {
       leadId: string;
-      construtoraId: string;
-      empreendimentoId: string;
+      construtoraId?: string | null;
+      empreendimentoId?: string | null;
+      imovelId?: string | null;
       nome: string;
       fonte: string;
+      origem?: 'lancamento' | 'usado';
     },
     requester: AuthenticatedUser,
   ) {
@@ -1033,12 +1053,28 @@ export class DocumentacaoService {
         'A ficha guiada na análise não está ativa nesta imobiliária.',
       );
     }
-    if (!dto.construtoraId || !dto.empreendimentoId || !dto.fonte?.trim()) {
+    const tenantId = requireTenantId(requester);
+    const imovelId = dto.imovelId || null;
+    const empreendimentoDoImovel = imovelId
+      ? await this.espelharImovelNoCatalogo(tenantId, imovelId)
+      : null;
+    const usado = dto.origem === 'usado' || Boolean(imovelId);
+    if (!dto.fonte?.trim()) {
+      throw new BadRequestException('Informe a fonte.');
+    }
+    if (
+      !usado &&
+      (!dto.construtoraId || !(dto.empreendimentoId || empreendimentoDoImovel))
+    ) {
       throw new BadRequestException(
         'Informe a construtora, o empreendimento e a fonte.',
       );
     }
-    const tenantId = requireTenantId(requester);
+    const origem = usado ? 'usado' : 'lancamento';
+    const construtoraId = usado ? dto.construtoraId || null : dto.construtoraId!;
+    const empreendimentoId = usado
+      ? empreendimentoDoImovel || dto.empreendimentoId || null
+      : dto.empreendimentoId!;
     const existing = await this.prisma.documentacao.findFirst({
       where: { tenantId, leadId: dto.leadId },
       select: { id: true, autorId: true },
@@ -1052,9 +1088,10 @@ export class DocumentacaoService {
       return this.update(
         existing.id,
         {
-          construtoraId: dto.construtoraId,
-          empreendimentoId: dto.empreendimentoId,
+          construtoraId,
+          empreendimentoId,
           fonte: dto.fonte.trim(),
+          origem,
         },
         requester,
       );
@@ -1063,9 +1100,10 @@ export class DocumentacaoService {
       {
         leadId: dto.leadId,
         nome: dto.nome,
-        construtoraId: dto.construtoraId,
-        empreendimentoId: dto.empreendimentoId,
+        construtoraId,
+        empreendimentoId,
         fonte: dto.fonte.trim(),
+        origem,
         status1: 'Em análise',
         status2: 'Andamento',
         corretorId:
@@ -1074,6 +1112,58 @@ export class DocumentacaoService {
       },
       requester,
     );
+  }
+
+  /** Garante o empreendimento espelho do imóvel usado para gravar na ficha. */
+  private async espelharImovelNoCatalogo(tenantId: string, imovelId: string) {
+    const imovel = await this.prisma.imovel.findFirst({
+      where: { id: imovelId, tenantId },
+      select: {
+        id: true,
+        empreendimentoId: true,
+        tipo: true,
+        logradouro: true,
+        numero: true,
+        bairro: true,
+        cidade: true,
+      },
+    });
+    if (!imovel) {
+      throw new BadRequestException('Imóvel não encontrado.');
+    }
+    if (imovel.empreendimentoId) {
+      const atual = await this.prisma.empreendimento.findFirst({
+        where: { id: imovel.empreendimentoId, tenantId },
+        select: { id: true },
+      });
+      if (atual) return atual.id;
+    }
+    const externalKey = `captacao-imovel-${imovel.id}`;
+    const existente = await this.prisma.empreendimento.findFirst({
+      where: { tenantId, externalKey },
+      select: { id: true },
+    });
+    const empreendimentoId =
+      existente?.id ??
+      (
+        await this.prisma.empreendimento.create({
+          data: {
+            tenantId,
+            externalKey,
+            tags: ['Captação'],
+            ativo: true,
+            visivelNoSite: false,
+            nome: (imovelTitulo(imovel) || 'Imóvel').slice(0, 180),
+            cidade: imovel.cidade.trim() || null,
+          },
+          select: { id: true },
+        })
+      ).id;
+    await this.prisma.imovel.update({
+      where: { id: imovel.id },
+      data: { empreendimentoId },
+    });
+    return empreendimentoId;
   }
 
   private async vendaDiretaAtiva(requester: AuthenticatedUser): Promise<boolean> {
@@ -1214,11 +1304,9 @@ export class DocumentacaoService {
     return saved;
   }
 
-  /** Admin e analista, ou quem recebeu a ação Excluir em Documentação. */
   private canDeleteDocumentacao(requester: AuthenticatedUser): boolean {
     return (
-      requester.role === Role.admin ||
-      requester.role === Role.analista ||
+      requester.role === Role.super_admin ||
       hasModuleVerb(requester.role, requester.permissions, 'documentacao', 'delete')
     );
   }

@@ -405,6 +405,7 @@ function filtroCaptacao(tenantId: string, id?: string): Prisma.ImovelWhereInput 
     ...(id ? { id } : {}),
     tenantId,
     vendaUsado: { is: null },
+    visivelNoSite: true,
     captacoes: {
       some: {
         tenantId,
@@ -461,6 +462,7 @@ function uniao(tenantId: string, query: ListarPropertiesApiDto) {
       LIMIT 1
     ) cap ON true
     WHERE i."tenantId" = ${tenantId}
+      AND i."visivelNoSite" = true
       AND NOT EXISTS (SELECT 1 FROM vendas_usado v WHERE v."imovelId" = i.id)
       AND (${p.cityLike}::text IS NULL OR i.cidade ILIKE ${p.cityLike})
       AND (${p.neighborhoodLike}::text IS NULL OR i.bairro ILIKE ${p.neighborhoodLike})

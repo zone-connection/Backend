@@ -106,7 +106,7 @@ export class CreatePropostaUsadoDto {
 
   @IsOptional()
   @IsObject()
-  ficha?: Record<string, string>;
+  ficha?: Record<string, unknown>;
 }
 
 export class UpdatePropostaUsadoDto {

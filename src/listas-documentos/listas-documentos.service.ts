@@ -7,6 +7,7 @@ import {
 import { Prisma, Role } from '@prisma/client';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { PrismaService } from '../prisma/prisma.service';
+import { requesterHasModuleVerb } from '../common/utils/user-permissions';
 import {
   LISTAS_DOCUMENTO_PADRAO,
   LISTA_DOCUMENTO_AVISO,
@@ -33,11 +34,11 @@ export class ListasDocumentosService {
 
   private assertGestor(user: AuthenticatedUser) {
     if (
-      user.role !== Role.admin &&
-      user.role !== Role.gerente &&
-      user.role !== Role.super_admin
+      user.role !== Role.super_admin &&
+      !requesterHasModuleVerb(user, 'contratos', 'edit') &&
+      !requesterHasModuleVerb(user, 'documentacao', 'edit')
     ) {
-      throw new ForbiddenException('Apenas admin e gerente podem alterar as listas.');
+      throw new ForbiddenException('Você não tem permissão para alterar as listas.');
     }
   }
 

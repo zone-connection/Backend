@@ -661,7 +661,7 @@ export function modulesForApiPath(rawPath: string, method?: string): string[] {
   if (path.startsWith('portal-proprietario')) return [];
   if (path.startsWith('portal-parceiros')) return [];
   if (path.startsWith('parcerias')) return ['parcerias'];
-  if (path.startsWith('imoveis-usados')) return ['imoveisUsados'];
+  if (path.startsWith('imoveis-usados')) return ['imoveisUsados', 'propostas'];
   if (
     path.startsWith('empreendimentos') ||
     path === 'imoveis' ||
@@ -717,6 +717,15 @@ export function hasModuleVerb(
   // Módulo salvo como ligado e verbo sem false explícito: a tela de
   // permissões mostra Criar/Editar/Excluir ligados nesse caso.
   return stored?.modules?.[moduleKey] === true;
+}
+
+export function requesterHasModuleVerb(
+  requester: { role: Role; permissions?: UserPermissions | null },
+  moduleKey: string,
+  verb: HttpPermissionVerb,
+): boolean {
+  if (requester.role === Role.super_admin) return true;
+  return hasModuleVerb(requester.role, requester.permissions, moduleKey, verb);
 }
 
 export function isSensitiveApiWrite(rawPath: string, method: string): boolean {

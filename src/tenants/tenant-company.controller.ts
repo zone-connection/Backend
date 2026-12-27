@@ -16,6 +16,7 @@ import { RolesGuard } from '../common/guards/roles.guard';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { imageUploadInterceptor, documentUploadInterceptor } from '../media/media.constants';
 import { UpdateTenantCompanyDto } from './dto/update-tenant-company.dto';
+import { UpdatePropostaValoresOrdemDto } from './dto/update-proposta-valores-ordem.dto';
 import { TenantsService } from './tenants.service';
 
 /**
@@ -37,6 +38,27 @@ export class TenantCompanyController {
   )
   getCompany(@CurrentUser() requester: AuthenticatedUser) {
     return this.tenantsService.getCompanyProfile(requester);
+  }
+
+  @Get('proposta-valores-ordem')
+  @Roles(
+    Role.admin,
+    Role.gerente,
+    Role.corretor,
+    Role.treinee,
+    Role.analista,
+  )
+  getPropostaValoresOrdem(@CurrentUser() requester: AuthenticatedUser) {
+    return this.tenantsService.getPropostaValoresOrdem(requester);
+  }
+
+  @Patch('proposta-valores-ordem')
+  @Roles(Role.admin)
+  updatePropostaValoresOrdem(
+    @CurrentUser() requester: AuthenticatedUser,
+    @Body() dto: UpdatePropostaValoresOrdemDto,
+  ) {
+    return this.tenantsService.updatePropostaValoresOrdem(requester, dto.ordem);
   }
 
   @Patch()

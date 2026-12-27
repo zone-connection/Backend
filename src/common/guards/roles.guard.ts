@@ -62,10 +62,14 @@ export class RolesGuard implements CanActivate {
           'Esta operação não está ativa nesta imobiliária.',
         );
       }
+      const operationOk =
+        hasUserModule(user.role, user.permissions, operation) ||
+        (operation === 'imoveisUsados' &&
+          hasUserModule(user.role, user.permissions, 'propostas'));
       if (
         user.role !== Role.admin &&
         user.role !== Role.super_admin &&
-        !hasUserModule(user.role, user.permissions, operation)
+        !operationOk
       ) {
         throw new ForbiddenException(
           'Você não tem permissão para acessar este recurso.',

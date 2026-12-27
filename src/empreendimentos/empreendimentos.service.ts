@@ -13,6 +13,7 @@ import { normalizeCor } from "../common/utils/cor";
 import { prismaTableOrderBy } from "../common/utils/table-sort";
 import { AuthenticatedUser } from "../common/types/authenticated-user";
 import { requireTenantId } from "../common/utils/tenant";
+import { requesterHasModuleVerb } from "../common/utils/user-permissions";
 import { parseUserCodigo } from "../common/utils/user-codigo";
 import { parseConstrutoraCodigo } from "../common/utils/construtora-codigo";
 import { ImportarImoveisDto } from "./dto/importar-imoveis.dto";
@@ -231,8 +232,17 @@ export class EmpreendimentosService {
       this.prisma.imovel.findMany({
         where: {
           tenantId: tenant.id,
-          empreendimentoId: { not: null },
-          empreendimento: { visivelNoSite: true, ativo: true },
+          OR: [
+            { visivelNoSite: true },
+            {
+              empreendimentoId: { not: null },
+              empreendimento: {
+                visivelNoSite: true,
+                ativo: true,
+                NOT: { externalKey: { startsWith: "captacao-imovel-" } },
+              },
+            },
+          ],
         },
         select: this.publicImovelSelect(),
         orderBy: { updatedAt: "desc" },
@@ -258,8 +268,17 @@ export class EmpreendimentosService {
       where: {
         id,
         tenantId: tenant.id,
-        empreendimentoId: { not: null },
-        empreendimento: { visivelNoSite: true, ativo: true },
+        OR: [
+          { visivelNoSite: true },
+          {
+            empreendimentoId: { not: null },
+            empreendimento: {
+              visivelNoSite: true,
+              ativo: true,
+              NOT: { externalKey: { startsWith: "captacao-imovel-" } },
+            },
+          },
+        ],
       },
       select: this.publicImovelSelect(),
     });
@@ -291,6 +310,7 @@ export class EmpreendimentosService {
       suites: true,
       banheiros: true,
       vagas: true,
+      valor: true,
       fotoUrl: true,
       fotos: {
         select: { url: true, sortOrder: true },
@@ -449,10 +469,11 @@ export class EmpreendimentosService {
       .filter(Boolean)
       .join(", ");
     const area = item.area == null ? null : Number(item.area);
-    const preco =
+    const precoUsado =
       item.vendaUsado?.precoVenda == null
         ? null
         : Number(item.vendaUsado.precoVenda);
+    const preco = precoUsado ?? item.valor ?? null;
     return {
       kind: "imovel" as const,
       id: item.id,
@@ -949,13 +970,9 @@ export class EmpreendimentosService {
   }
 
   private assertCanRemove(requester: AuthenticatedUser) {
-    if (
-      requester.role !== Role.admin &&
-      requester.role !== Role.analista &&
-      requester.role !== Role.treinee
-    ) {
+    if (!requesterHasModuleVerb(requester, "imoveis", "delete")) {
       throw new ForbiddenException(
-        "Apenas administradores, analistas e treinees podem remover empreendimentos.",
+        "Você não tem permissão para remover imóveis.",
       );
     }
   }
@@ -1032,28 +1049,17 @@ export class EmpreendimentosService {
   }
 
   private assertCanManage(requester: AuthenticatedUser) {
-    if (
-      requester.role !== Role.admin &&
-      requester.role !== Role.gerente &&
-      requester.role !== Role.analista &&
-      requester.role !== Role.treinee &&
-      requester.role !== Role.corretor
-    ) {
+    if (!requesterHasModuleVerb(requester, "imoveis", "edit")) {
       throw new ForbiddenException(
-        "Apenas administradores, gerentes, analistas, treinees e corretores podem editar empreendimentos.",
+        "Você não tem permissão para editar imóveis.",
       );
     }
   }
 
   private assertCanCreate(requester: AuthenticatedUser) {
-    if (
-      requester.role !== Role.admin &&
-      requester.role !== Role.gerente &&
-      requester.role !== Role.analista &&
-      requester.role !== Role.treinee
-    ) {
+    if (!requesterHasModuleVerb(requester, "imoveis", "create")) {
       throw new ForbiddenException(
-        "Apenas administradores, gerentes, analistas e treinees podem cadastrar empreendimentos.",
+        "Você não tem permissão para cadastrar imóveis.",
       );
     }
   }

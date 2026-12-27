@@ -1,4 +1,6 @@
 import {
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
@@ -67,6 +69,10 @@ export class ListCompaniesQueryDto {
   semRetorno?: 'true' | 'false';
 
   @IsOptional()
+  @IsIn(['true', 'false'])
+  perdidas?: 'true' | 'false';
+
+  @IsOptional()
   @IsIn(['potencial', 'nome', 'createdAt'])
   sort?: 'potencial' | 'nome' | 'createdAt';
 
@@ -107,6 +113,11 @@ export class UpsertCompanyDto {
   @IsString()
   @MaxLength(200)
   site?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  whatsapp?: string;
 
   @IsOptional()
   @IsString()
@@ -392,7 +403,7 @@ export class UpsertCatalogDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @MaxLength(80)
   cor?: string;
 
   @IsOptional()
@@ -403,4 +414,11 @@ export class UpsertCatalogDto {
   @IsOptional()
   @IsIn(STAGE_KIND)
   kind?: (typeof STAGE_KIND)[number];
+}
+
+export class ReorderStagesDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @IsUUID('4', { each: true })
+  ids!: string[];
 }

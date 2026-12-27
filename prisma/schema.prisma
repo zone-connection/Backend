@@ -206,6 +206,8 @@ model Tenant {
   checklistAtivo Boolean @default(false)
   /// Quantidade de leads atrasados que dispara um e-mail. 0 = desligado.
   leadsAtrasadosLimite Int @default(0)
+  /// Ordem padrão de exibição dos valores da proposta. Vazio = ordem padrão do sistema.
+  propostaValoresOrdem String[] @default([])
   /// Último dia em que o resumo de leads atrasados foi enviado.
   leadsAtrasadosAvisoEm DateTime?
 
@@ -241,6 +243,7 @@ model Tenant {
   metaRecorrencias  MetaRecorrencia[]
   metaConnections   TenantMetaConnection[]
   metaRhForms       TenantMetaRhForm[]
+  metaFormEquipes   TenantMetaFormEquipe[]
   metaOAuthPending  TenantMetaOAuthPending[]
   ozapConnections   TenantOzapConnection[]
   whatsappConnections WhatsappConnection[]
@@ -252,6 +255,7 @@ model Tenant {
   financeiroMovimentos    FinanceiroMovimento[]
   financeiroTitulos       FinanceiroTitulo[]
   financeiroComissoes     FinanceiroComissao[]
+  financeiroComissaoParcelas FinanceiroComissaoParcela[]
   financeiroNotasFiscais  FinanceiroNotaFiscal[]
   financeiroDespesaTipos       FinanceiroDespesaTipo[]
   financeiroDespesas           FinanceiroDespesa[]
@@ -356,6 +360,26 @@ model TenantMetaRhForm {
   @@unique([tenantId, formId])
   @@index([tenantId, pageId])
   @@map("tenant_meta_rh_forms")
+}
+
+/// Formulário Lead Ads cujo lead entra no pool de uma equipe.
+model TenantMetaFormEquipe {
+  id       String @id @default(uuid())
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  pageId   String
+  formId   String
+  formName String @default("")
+  equipeId String
+  equipe   Equipe @relation(fields: [equipeId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, formId])
+  @@index([tenantId, pageId])
+  @@index([equipeId])
+  @@map("tenant_meta_form_equipes")
 }
 
 /// Token de usuário Meta entre o callback OAuth e a escolha da Página.
@@ -747,6 +771,8 @@ model Equipe {
 
   filaMembros LeadFilaMembro[]
 
+  metaForms TenantMetaFormEquipe[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -781,6 +807,10 @@ model Lead {
   tipoRenda  String?
   /// Estado civil informado pelo cliente (opcional).
   estadoCivil String?
+  /// Cônjuge ativo como segundo proponente na ficha.
+  temConjuge Boolean @default(false)
+  /// Dados do cônjuge / proponente 2. Permanecem salvos se o cônjuge for desativado.
+  conjuge Json?
   /// Dados extras para contrato (todos opcionais).
   cpf      String?
   rg       String?
@@ -1367,12 +1397,15 @@ model Construtora {
   /// Cor de destaque em hex (#RRGGBB) para badges na documentação.
   cor                 String?
   contato             String?
+  email               String?
   endereco            String?
   cep                 String?
   viabilizadorNome    String?
   viabilizadorContato String?
-  /// CCA cadastrado em Configurações (label do catálogo).
+  /// Primeiro CCA, mantido para listagens e planilhas antigas.
   cca                 String?
+  /// CCAs cadastrados em Configurações (labels do catálogo).
+  ccas                String[] @default([])
   /// Pasta do Google Drive (hub de arquivos por construtora).
   driveFolderUrl      String?
   /// Logo única (Cloudinary).
@@ -1870,6 +1903,8 @@ model Proposta {
   posChaves      Int[] @default([])
   /// Parcelas intercaladas (vários valores).
   intercaladas   Int[] @default([])
+  /// semestrais | trimestrais | anuais. Vazio mantém o nome Intercaladas.
+  intercaladasTipo String @default("")
   fgts           Int?
   moraBem        Int?
   mcmv           Int?
@@ -2909,6 +2944,8 @@ model Imovel {
   fotoPublicId    String?
   fotos           ImovelFoto[]
 
+  /// Visível no catálogo público do site do tenant.
+  visivelNoSite Boolean @default(false)
   /// Visível na vitrine do portal de corretores parceiros (sem dados do dono).
   liberadoParaParceria Boolean @default(false)
   interessesParceria   ParceriaInteresse[]
@@ -3755,6 +3792,8 @@ model CatalogItem {
   label     String
   slug      String? // usado nas etapas do funil (ex.: "visita-agendada")
   color     String? // classes Tailwind das badges do funil
+  /// E-mail do CCA, usado no envio da documentação do lead.
+  email     String?
   sortOrder Int         @default(0)
   active    Boolean     @default(true)
   createdAt DateTime    @default(now())
@@ -3992,7 +4031,7 @@ model FinanceiroTitulo {
   @@index([platformContratoId])
   @@index([platformFornecedorContratoId])
   @@index([comissaoId])
-  @@unique([comissaoId, comissaoPapel])
+  @@unique([comissaoId, comissaoPapel, parcela])
   @@map("financeiro_titulos")
 }
 
@@ -4137,7 +4176,7 @@ model FinanceiroComissao {
   empreendimento  String                   @default("")
   cliente         String                   @default("")
   dataVenda                 DateTime
-  dataPrevistaRecebimento   DateTime
+  dataPrevistaRecebimento   DateTime?
   vgv                   Decimal                  @db.Decimal(18, 2)
   percentualImobiliaria Decimal                  @db.Decimal(7, 4)
   comissaoBruta         Decimal                  @db.Decimal(18, 2)
@@ -4169,6 +4208,7 @@ model FinanceiroComissao {
   notaFiscalId    String?
   notaFiscal      FinanceiroNotaFiscal?   @relation(fields: [notaFiscalId], references: [id], onDelete: SetNull)
   titulos         FinanceiroTitulo[]
+  parcelas        FinanceiroComissaoParcela[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4182,6 +4222,36 @@ model FinanceiroComissao {
   @@index([equipeId])
   @@index([notaFiscalId])
   @@map("financeiro_comissoes")
+}
+
+/// Parcela do recebimento da comissão bruta da imobiliária.
+model FinanceiroComissaoParcela {
+  id         String             @id @default(uuid())
+  tenantId   String
+  tenant     Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  comissaoId String
+  comissao   FinanceiroComissao @relation(fields: [comissaoId], references: [id], onDelete: Cascade)
+  numero     Int
+  percentual Decimal            @db.Decimal(7, 4)
+  valor      Decimal            @db.Decimal(18, 2)
+  percentualImobiliaria Decimal @default(0) @db.Decimal(7, 4)
+  percentualIss         Decimal @default(0) @db.Decimal(7, 4)
+  percentualTributos    Decimal @default(0) @db.Decimal(7, 4)
+  percentualCorretor    Decimal @default(0) @db.Decimal(7, 4)
+  percentualGerente     Decimal @default(0) @db.Decimal(7, 4)
+  percentualCaixa       Decimal @default(0) @db.Decimal(7, 4)
+  percentualSocios      Decimal @default(0) @db.Decimal(7, 4)
+  valorCaixa            Decimal @default(0) @db.Decimal(18, 2)
+  valorSocios           Decimal @default(0) @db.Decimal(18, 2)
+  vencimento DateTime?
+  semPrevisao Boolean           @default(false)
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  @@unique([comissaoId, numero])
+  @@index([tenantId])
+  @@index([comissaoId])
+  @@map("financeiro_comissao_parcelas")
 }
 
 /// Nota fiscal da venda, vinculável a um ou mais lançamentos de comissão.

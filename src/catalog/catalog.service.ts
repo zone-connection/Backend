@@ -374,6 +374,7 @@ export class CatalogService {
         label,
         slug: slugify(label),
         color: this.normalizeCatalogColor(dto.type, dto.color),
+        email: this.normalizeCatalogEmail(dto.type, dto.email),
         sortOrder,
       },
     });
@@ -400,6 +401,9 @@ export class CatalogService {
         ...(label ? { label } : {}),
         ...(dto.color !== undefined
           ? { color: this.normalizeCatalogColor(existing.type, dto.color) }
+          : {}),
+        ...(dto.email !== undefined
+          ? { email: this.normalizeCatalogEmail(existing.type, dto.email) }
           : {}),
         ...(dto.active !== undefined ? { active: dto.active } : {}),
       },
@@ -594,10 +598,14 @@ export class CatalogService {
     newLabel: string,
   ): Promise<void> {
     if (type !== CatalogType.cca) return;
-    await this.prisma.construtora.updateMany({
-      where: { tenantId, cca: oldLabel },
-      data: { cca: newLabel },
-    });
+    await this.prisma.$executeRaw`
+      UPDATE "construtoras"
+      SET
+        "ccas" = array_replace("ccas", ${oldLabel}, ${newLabel}),
+        "cca" = CASE WHEN "cca" = ${oldLabel} THEN ${newLabel} ELSE "cca" END
+      WHERE "tenantId" = ${tenantId}
+        AND (${oldLabel} = ANY("ccas") OR "cca" = ${oldLabel})
+    `;
   }
 
   private normalizeCatalogColor(
@@ -613,6 +621,15 @@ export class CatalogService {
       );
     }
     return trimmed.toUpperCase();
+  }
+
+  private normalizeCatalogEmail(
+    type: CatalogType,
+    email?: string | null,
+  ): string | null {
+    if (type !== CatalogType.cca) return null;
+    const trimmed = email?.trim() || null;
+    return trimmed;
   }
 
   private assertCanMutateCatalogType(
@@ -638,6 +655,9 @@ export class CatalogService {
     ) {
       return;
     }
+    if (requester.role === Role.corretor && type === CatalogType.cca) {
+      return;
+    }
     if (requester.role === Role.analista) {
       throw new ForbiddenException(
         'Analistas só podem alterar documentação, origens, motivos de perda, tags, CCAs e catálogos de imóveis.',
@@ -650,7 +670,7 @@ export class CatalogService {
     }
     if (requester.role === Role.corretor) {
       throw new ForbiddenException(
-        'Corretores não podem criar ou editar itens de catálogo. Use os motivos de perda cadastrados pela gerência.',
+        'Corretores só podem cadastrar CCAs. Os demais itens de catálogo ficam com a gerência.',
       );
     }
     throw new ForbiddenException('Sem permissão para alterar este catálogo.');

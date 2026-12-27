@@ -6,24 +6,21 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import type { Request } from 'express';
 import { AuthenticatedUser } from '../../common/types/authenticated-user';
 import { COOKIE } from '../../common/utils/auth-cookies';
-import type { UserPermissions } from '../../common/utils/user-permissions';
 import { sanitizeUserPermissions } from '../../common/utils/user-permissions';
 import { applyPlanoModules } from '../../tenants/tenant-plan';
 import { PrismaService } from '../../prisma/prisma.service';
 
+/**
+ * Identidade da sessão. Permissões ficam de fora de propósito: o cookie
+ * do navegador tem limite de ~4 KB e o mapa de módulos/ações estoura isso.
+ * A cada request a estratégia recarrega papel e permissões no banco.
+ */
 export interface JwtPayload {
   sub: string;
   email: string;
   role: Role;
   name: string;
   tenantId: string | null;
-  financeiroPerms?: {
-    view: boolean;
-    create: boolean;
-    edit: boolean;
-    delete: boolean;
-  };
-  permissions?: UserPermissions | null;
 }
 
 /** Lê o JWT do cookie httpOnly; cai no Authorization Bearer se existir. */

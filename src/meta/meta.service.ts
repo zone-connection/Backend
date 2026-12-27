@@ -828,11 +828,20 @@ export class MetaService {
         },
       }).catch(() => undefined);
     }
-    await this.fila.atribuirNovoLead({
-      tenantId,
-      leadId: lead.id,
-      origem,
-    });
+    const equipeId = await this.equipeDoFormulario(tenantId, event.formId);
+    if (equipeId) {
+      await this.prisma.lead.update({
+        where: { id: lead.id },
+        data: { equipeId, filaDistribuidoAt: new Date() },
+      });
+      lead.equipeId = equipeId;
+    } else {
+      await this.fila.atribuirNovoLead({
+        tenantId,
+        leadId: lead.id,
+        origem,
+      });
+    }
     return {
       lead: {
         ...lead,
@@ -842,6 +851,29 @@ export class MetaService {
       },
       created: true,
     };
+  }
+
+  private async equipeDoFormulario(tenantId: string, formId?: string | null) {
+    const id = formId?.trim();
+    if (!id) return null;
+    try {
+      const row = await this.prisma.tenantMetaFormEquipe.findFirst({
+        where: {
+          tenantId,
+          formId: id,
+          equipe: { status: 'ativo' },
+        },
+        select: { equipeId: true },
+      });
+      return row?.equipeId ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `Destino de equipe do formulário Meta indisponível: ${
+          error instanceof Error ? error.message : 'erro'
+        }`,
+      );
+      return null;
+    }
   }
 
   /** Só preenche quando o lead ainda está sem tipo de renda. */

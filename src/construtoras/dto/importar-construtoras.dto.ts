@@ -16,13 +16,18 @@ export class ImportarConstrutoraItemDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(80)
+  @MaxLength(400)
   cca?: string;
 
   @IsOptional()
   @IsString()
   @MaxLength(80)
   telefone?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  email?: string;
 
   @IsOptional()
   @IsString()

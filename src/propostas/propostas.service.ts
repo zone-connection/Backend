@@ -10,6 +10,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TeamScopeService } from "../equipes/team-scope.service";
 import { AuthenticatedUser } from "../common/types/authenticated-user";
 import { requireTenantId } from "../common/utils/tenant";
+import { requesterHasModuleVerb } from "../common/utils/user-permissions";
 import { applyPlanoModules } from "../tenants/tenant-plan";
 import { prismaTableOrderBy } from "../common/utils/table-sort";
 import { CreatePropostaDto } from "./dto/create-proposta.dto";
@@ -19,6 +20,13 @@ import { QueryPropostasVinculadasDto } from "./dto/query-propostas-vinculadas.dt
 import { PropostaHistoricoService } from "./proposta-historico.service";
 
 const userMini = { select: { id: true, name: true } } as const;
+
+function normalizarIntercaladasTipo(value?: string | null) {
+  if (value === "semestrais" || value === "trimestrais" || value === "anuais") {
+    return value;
+  }
+  return "";
+}
 
 const propostaSelect = {
   id: true,
@@ -73,6 +81,7 @@ const propostaSelect = {
   preChaves: true,
   posChaves: true,
   intercaladas: true,
+  intercaladasTipo: true,
   fgts: true,
   moraBem: true,
   mcmv: true,
@@ -361,6 +370,9 @@ export class PropostasService {
 
   async create(dto: CreatePropostaDto, requester: AuthenticatedUser) {
     await this.assertModuloPropostas(requester);
+    if (!requesterHasModuleVerb(requester, "propostas", "create")) {
+      throw new ForbiddenException("Você não tem permissão para criar propostas.");
+    }
     const tenantId = requireTenantId(requester);
     const individual = this.isPropostaIndividual(requester.role);
 
@@ -435,6 +447,7 @@ export class PropostasService {
         preChaves: dto.preChaves ?? [],
         posChaves: dto.posChaves ?? [],
         intercaladas: dto.intercaladas ?? [],
+        intercaladasTipo: normalizarIntercaladasTipo(dto.intercaladasTipo),
         fgts: dto.fgts ?? null,
         moraBem: dto.moraBem ?? null,
         mcmv: dto.mcmv ?? null,
@@ -472,6 +485,9 @@ export class PropostasService {
     dto: UpdatePropostaDto,
     requester: AuthenticatedUser,
   ) {
+    if (!requesterHasModuleVerb(requester, "propostas", "edit")) {
+      throw new ForbiddenException("Você não tem permissão para editar propostas.");
+    }
     const tenantId = requireTenantId(requester);
     const existing = await this.prisma.proposta.findFirst({
       where: { id, tenantId },
@@ -511,6 +527,9 @@ export class PropostasService {
     if (dto.preChaves !== undefined) data.preChaves = dto.preChaves;
     if (dto.posChaves !== undefined) data.posChaves = dto.posChaves;
     if (dto.intercaladas !== undefined) data.intercaladas = dto.intercaladas;
+    if (dto.intercaladasTipo !== undefined) {
+      data.intercaladasTipo = normalizarIntercaladasTipo(dto.intercaladasTipo);
+    }
     if (dto.fgts !== undefined) data.fgts = dto.fgts;
     if (dto.moraBem !== undefined) data.moraBem = dto.moraBem;
     if (dto.mcmv !== undefined) data.mcmv = dto.mcmv;
@@ -679,6 +698,9 @@ export class PropostasService {
   }
 
   async remove(id: string, requester: AuthenticatedUser) {
+    if (!requesterHasModuleVerb(requester, "propostas", "delete")) {
+      throw new ForbiddenException("Você não tem permissão para excluir propostas.");
+    }
     const tenantId = requireTenantId(requester);
     const existing = await this.prisma.proposta.findFirst({
       where: { id, tenantId },

@@ -82,7 +82,20 @@ export class CrmComercialCatalogService {
   }
 
   async updateStage(id: string, dto: UpsertCatalogDto) {
-    await this.requireStage(id);
+    const current = await this.requireStage(id);
+    const nextKind = (dto.kind ?? current.kind) as ProspectStageKind;
+    const nextAtivo = dto.ativo ?? current.ativo;
+    if (current.ativo && (!nextAtivo || nextKind !== current.kind)) {
+      await this.assertKindRemains(current.kind, id);
+    }
+    if (current.ativo && !nextAtivo) {
+      const fallback = await this.firstOpenStage(id);
+      if (!fallback) throw new BadRequestException('Mantenha ao menos uma etapa aberta no funil.');
+      await this.prisma.prospectOpportunity.updateMany({
+        where: { stageId: id },
+        data: { stageId: fallback.id },
+      });
+    }
     return this.prisma.prospectStage.update({
       where: { id },
       data: {
@@ -93,6 +106,63 @@ export class CrmComercialCatalogService {
         ...(dto.ativo !== undefined ? { ativo: dto.ativo } : {}),
       },
     });
+  }
+
+  async reorderStages(ids: string[]) {
+    await this.ensureDefaults();
+    const stages = await this.prisma.prospectStage.findMany({ select: { id: true } });
+    if (ids.length !== stages.length || new Set(ids).size !== ids.length) {
+      throw new BadRequestException('A ordem das etapas está incompleta.');
+    }
+    const known = new Set(stages.map((stage) => stage.id));
+    if (ids.some((id) => !known.has(id))) {
+      throw new BadRequestException('Etapa inválida na nova ordem.');
+    }
+    await this.prisma.$transaction(
+      ids.map((id, index) =>
+        this.prisma.prospectStage.update({
+          where: { id },
+          data: { ordem: index + 1 },
+        }),
+      ),
+    );
+    return this.prisma.prospectStage.findMany({ orderBy: { ordem: 'asc' } });
+  }
+
+  async restoreDefaultStages() {
+    await this.ensureDefaults();
+    for (const stage of DEFAULT_STAGES) {
+      const existing = await this.prisma.prospectStage.findUnique({ where: { slug: stage.slug } });
+      if (existing) {
+        await this.prisma.prospectStage.update({
+          where: { id: existing.id },
+          data: {
+            nome: stage.nome,
+            cor: stage.cor,
+            kind: stage.kind as ProspectStageKind,
+            ordem: stage.ordem,
+            ativo: true,
+          },
+        });
+      } else {
+        await this.prisma.prospectStage.create({
+          data: { ...stage, kind: stage.kind as ProspectStageKind, ativo: true },
+        });
+      }
+    }
+    const custom = await this.prisma.prospectStage.findMany({
+      where: { slug: { notIn: DEFAULT_STAGES.map((stage) => stage.slug) } },
+      orderBy: { ordem: 'asc' },
+    });
+    await this.prisma.$transaction(
+      custom.map((stage, index) =>
+        this.prisma.prospectStage.update({
+          where: { id: stage.id },
+          data: { ordem: DEFAULT_STAGES.length + index + 1 },
+        }),
+      ),
+    );
+    return this.prisma.prospectStage.findMany({ orderBy: { ordem: 'asc' } });
   }
 
   async createNamed(
@@ -166,6 +236,23 @@ export class CrmComercialCatalogService {
     const row = await this.prisma.prospectStage.findUnique({ where: { id } });
     if (!row) throw new NotFoundException('Etapa não encontrada.');
     return row;
+  }
+
+  private async assertKindRemains(kind: ProspectStageKind, exceptId: string) {
+    const remaining = await this.prisma.prospectStage.count({
+      where: { ativo: true, kind, id: { not: exceptId } },
+    });
+    if (remaining > 0) return;
+    if (kind === 'aberto') throw new BadRequestException('Mantenha ao menos uma etapa aberta no funil.');
+    if (kind === 'convertido') throw new BadRequestException('Mantenha ao menos uma etapa de cliente convertido.');
+    throw new BadRequestException('Mantenha ao menos uma etapa de perda.');
+  }
+
+  private async firstOpenStage(exceptId: string) {
+    return this.prisma.prospectStage.findFirst({
+      where: { ativo: true, kind: 'aberto', id: { not: exceptId } },
+      orderBy: { ordem: 'asc' },
+    });
   }
 
   private async requireNamed(

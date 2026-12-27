@@ -1,18 +1,14 @@
-import { Logger } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import type { PrismaService } from './prisma.service';
-import { ensureLembretesPessoaisSchema } from '../lembretes/lembretes.schema';
-import { ensureCrmComercialSchema } from '../crm-comercial/crm-comercial.schema';
+import { Logger } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import type { PrismaService } from "./prisma.service";
+import { ensureLembretesPessoaisSchema } from "../lembretes/lembretes.schema";
+import { ensureCrmComercialSchema } from "../crm-comercial/crm-comercial.schema";
 
-const logger = new Logger('SchemaRepair');
+const logger = new Logger("SchemaRepair");
 
 export function isMissingDatabaseObject(err: unknown): boolean {
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
-    return (
-      err.code === 'P2021' ||
-      err.code === 'P2022' ||
-      err.code === 'P2010'
-    );
+    return err.code === "P2021" || err.code === "P2022" || err.code === "P2010";
   }
   const message = err instanceof Error ? err.message : String(err);
   return /does not exist|não existe|Unknown (?:column|table|arg)|column .* does not exist/i.test(
@@ -368,7 +364,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureRoletaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema da roleta.',
+      "Não foi possível alinhar o schema da roleta.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -376,7 +372,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensurePosVendaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema de pós-venda.',
+      "Não foi possível alinhar o schema de pós-venda.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -384,7 +380,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureOperacaoSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema de histórico e atividade.',
+      "Não foi possível alinhar o schema de histórico e atividade.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -392,7 +388,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureCentraisSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar implantação, suporte e melhorias.',
+      "Não foi possível alinhar implantação, suporte e melhorias.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -400,7 +396,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureLembretesPessoaisSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema de lembretes.',
+      "Não foi possível alinhar o schema de lembretes.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -408,7 +404,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureMfaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar a autenticação em duas etapas.',
+      "Não foi possível alinhar a autenticação em duas etapas.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -416,7 +412,23 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureComissaoIssSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o ISS da comissão.',
+      "Não foi possível alinhar o ISS da comissão.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureComissaoParcelasSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar o parcelamento da comissão.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureComissaoSemPrevisaoSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar a comissão sem previsão.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -424,7 +436,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureLeadAtribuicaoSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o histórico de distribuição do lead.',
+      "Não foi possível alinhar o histórico de distribuição do lead.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -432,7 +444,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureLeadInscricaoSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o histórico de inscrições de campanha.',
+      "Não foi possível alinhar o histórico de inscrições de campanha.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -440,7 +452,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureAssinaturaAvisosSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar os avisos de assinatura.',
+      "Não foi possível alinhar os avisos de assinatura.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -448,7 +460,7 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureIntegracaoChamadaSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o schema de chamadas da integração.',
+      "Não foi possível alinhar o schema de chamadas da integração.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -456,7 +468,39 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureConstrutoraCepSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o CEP das construtoras.',
+      "Não foi possível alinhar o CEP das construtoras.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureConstrutoraEmailSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar o e-mail das construtoras.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureCatalogCcaEmailSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar o e-mail dos CCAs.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureConstrutoraCcasSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar os CCAs das construtoras.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureImovelVisivelNoSiteSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar a visibilidade dos imóveis no site.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -464,7 +508,15 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureMetaRhFormsSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar os formulários Meta do RH.',
+      "Não foi possível alinhar os formulários Meta do RH.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureMetaFormEquipesSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar os formulários Meta das equipes.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -472,10 +524,111 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     await ensureCrmComercialSchema(prisma);
   } catch (err) {
     logger.error(
-      'Não foi possível alinhar o CRM Comercial.',
+      "Não foi possível alinhar o CRM Comercial.",
       err instanceof Error ? err.stack : err,
     );
   }
+  try {
+    await ensurePropostaOrdemSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar a ordem dos valores da proposta.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureImoveisUsadosPropostaSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível religar a venda de usados nas propostas.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+}
+
+/**
+ * A proposta de usado grava o interessado em /imoveis-usados.
+ * Religa a operação uma vez nos tenants que já usam propostas ou captação.
+ */
+export async function ensureImoveisUsadosPropostaSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    UPDATE "tenants" AS t
+    SET modules = COALESCE(t.modules, '{}'::jsonb)
+      || jsonb_build_object(
+           'imoveisUsados', true,
+           'imoveisUsadosPropostaRepair', true
+         )
+    WHERE COALESCE((t.modules ->> 'imoveisUsadosPropostaRepair')::boolean, false) = false
+      AND (
+        COALESCE((t.modules ->> 'imoveisUsados')::boolean, false) = true
+        OR COALESCE((t.modules ->> 'captacao')::boolean, false) = true
+        OR COALESCE((t.modules ->> 'propostas')::boolean, true) = true
+        OR EXISTS (SELECT 1 FROM "imoveis" i WHERE i."tenantId" = t.id)
+        OR EXISTS (SELECT 1 FROM "vendas_usado" v WHERE v."tenantId" = t.id)
+        OR EXISTS (SELECT 1 FROM "interessados_usado" iu WHERE iu."tenantId" = t.id)
+        OR EXISTS (SELECT 1 FROM "venda_usado_propostas" p WHERE p."tenantId" = t.id)
+      )
+  `);
+}
+
+export async function ensurePropostaOrdemSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "tenants"
+      ADD COLUMN IF NOT EXISTS "propostaValoresOrdem" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "propostas"
+      ADD COLUMN IF NOT EXISTS "intercaladasTipo" TEXT NOT NULL DEFAULT ''
+  `);
+}
+
+export async function ensureMetaFormEquipesSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "tenant_meta_form_equipes" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "pageId" TEXT NOT NULL,
+      "formId" TEXT NOT NULL,
+      "formName" TEXT NOT NULL DEFAULT '',
+      "equipeId" TEXT NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "tenant_meta_form_equipes_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "tenant_meta_form_equipes_tenantId_formId_key"
+      ON "tenant_meta_form_equipes"("tenantId", "formId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "tenant_meta_form_equipes_tenantId_pageId_idx"
+      ON "tenant_meta_form_equipes"("tenantId", "pageId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "tenant_meta_form_equipes_equipeId_idx"
+      ON "tenant_meta_form_equipes"("equipeId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'tenant_meta_form_equipes_tenantId_fkey'
+      ) THEN
+        ALTER TABLE "tenant_meta_form_equipes"
+          ADD CONSTRAINT "tenant_meta_form_equipes_tenantId_fkey"
+          FOREIGN KEY ("tenantId") REFERENCES "tenants"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'tenant_meta_form_equipes_equipeId_fkey'
+      ) THEN
+        ALTER TABLE "tenant_meta_form_equipes"
+          ADD CONSTRAINT "tenant_meta_form_equipes_equipeId_fkey"
+          FOREIGN KEY ("equipeId") REFERENCES "equipes"("id")
+          ON DELETE CASCADE ON UPDATE CASCADE;
+      END IF;
+    END $$
+  `);
 }
 
 export async function ensureMetaRhFormsSchema(prisma: PrismaService) {
@@ -564,6 +717,55 @@ export async function ensureConstrutoraCepSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(
     `ALTER TABLE "construtoras" ADD COLUMN IF NOT EXISTS "cep" TEXT`,
   );
+}
+
+export async function ensureConstrutoraEmailSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "construtoras" ADD COLUMN IF NOT EXISTS "email" TEXT`,
+  );
+}
+
+export async function ensureCatalogCcaEmailSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "catalog_items" ADD COLUMN IF NOT EXISTS "email" TEXT`,
+  );
+}
+
+export async function ensureConstrutoraCcasSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "construtoras" ADD COLUMN IF NOT EXISTS "ccas" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[]`,
+  );
+  await prisma.$executeRawUnsafe(`
+    UPDATE "construtoras"
+    SET "ccas" = ARRAY["cca"]
+    WHERE "cca" IS NOT NULL
+      AND btrim("cca") <> ''
+      AND cardinality("ccas") = 0
+  `);
+}
+
+export async function ensureImovelVisivelNoSiteSchema(prisma: PrismaService) {
+  const existing = await prisma.$queryRawUnsafe<Array<{ exists: boolean }>>(
+    `SELECT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'imoveis'
+        AND column_name = 'visivelNoSite'
+    ) AS "exists"`,
+  );
+  const already = Boolean(existing[0]?.exists);
+  await prisma.$executeRawUnsafe(
+    `ALTER TABLE "imoveis" ADD COLUMN IF NOT EXISTS "visivelNoSite" BOOLEAN NOT NULL DEFAULT false`,
+  );
+  if (already) return;
+  await prisma.$executeRawUnsafe(`
+    UPDATE "imoveis" AS i
+    SET "visivelNoSite" = true
+    FROM "empreendimentos" AS e
+    WHERE i."empreendimentoId" = e.id
+      AND e."externalKey" LIKE 'captacao-imovel-%'
+      AND e."visivelNoSite" = true
+  `);
 }
 
 export async function ensureIntegracaoChamadaSchema(prisma: PrismaService) {
@@ -717,6 +919,62 @@ export async function ensureComissaoIssSchema(prisma: PrismaService) {
   `);
 }
 
+export async function ensureComissaoParcelasSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "financeiro_comissao_parcelas" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "comissaoId" TEXT NOT NULL,
+      "numero" INTEGER NOT NULL,
+      "percentual" DECIMAL(7, 4) NOT NULL,
+      "valor" DECIMAL(18, 2) NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "financeiro_comissao_parcelas_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "financeiro_comissao_parcelas_comissaoId_numero_key"
+      ON "financeiro_comissao_parcelas"("comissaoId", "numero")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "financeiro_comissao_parcelas_tenantId_idx"
+      ON "financeiro_comissao_parcelas"("tenantId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "financeiro_comissao_parcelas_comissaoId_idx"
+      ON "financeiro_comissao_parcelas"("comissaoId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    DROP INDEX IF EXISTS "financeiro_titulos_comissaoId_comissaoPapel_key"
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "financeiro_titulos_comissaoId_comissaoPapel_parcela_key"
+      ON "financeiro_titulos"("comissaoId", "comissaoPapel", "parcela")
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "financeiro_comissao_parcelas"
+      ADD COLUMN IF NOT EXISTS "percentualImobiliaria" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualIss" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualTributos" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualCorretor" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualGerente" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualCaixa" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "percentualSocios" DECIMAL(7, 4) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "valorCaixa" DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "valorSocios" DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS "vencimento" TIMESTAMP(3),
+      ADD COLUMN IF NOT EXISTS "semPrevisao" BOOLEAN NOT NULL DEFAULT false
+  `);
+}
+
+export async function ensureComissaoSemPrevisaoSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE "financeiro_comissoes"
+      ALTER COLUMN "dataPrevistaRecebimento" DROP NOT NULL
+  `);
+}
+
 export async function ensureLeadAtribuicaoSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(`
     DO $$
@@ -801,4 +1059,3 @@ export async function ensureLeadInscricaoSchema(prisma: PrismaService) {
     END $$
   `);
 }
-

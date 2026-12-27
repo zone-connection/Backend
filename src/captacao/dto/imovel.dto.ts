@@ -3,6 +3,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsNumber,
@@ -316,6 +317,10 @@ export class UpdateImovelDto {
   @IsInt()
   @Min(0)
   valorCondominio?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  visivelNoSite?: boolean;
 }
 
 export class QueryImoveisDto {

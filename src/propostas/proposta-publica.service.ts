@@ -239,6 +239,12 @@ export class PropostaPublicaService {
         preChaves: dto.preChaves ?? [],
         posChaves: dto.posChaves ?? [],
         intercaladas: dto.intercaladas ?? [],
+        intercaladasTipo:
+          dto.intercaladasTipo === "semestrais" ||
+          dto.intercaladasTipo === "trimestrais" ||
+          dto.intercaladasTipo === "anuais"
+            ? dto.intercaladasTipo
+            : "",
         fgts: dto.fgts ?? null,
         moraBem: dto.moraBem ?? null,
         mcmv: dto.mcmv ?? null,
@@ -308,6 +314,7 @@ export class PropostaPublicaService {
         preChaves: true,
         posChaves: true,
         intercaladas: true,
+        intercaladasTipo: true,
         fgts: true,
         moraBem: true,
         mcmv: true,
@@ -352,6 +359,7 @@ export class PropostaPublicaService {
       preChaves: proposta.preChaves,
       posChaves: proposta.posChaves,
       intercaladas: proposta.intercaladas,
+      intercaladasTipo: proposta.intercaladasTipo,
       fgts: proposta.fgts,
       moraBem: proposta.moraBem,
       mcmv: proposta.mcmv,

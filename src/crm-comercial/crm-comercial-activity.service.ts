@@ -44,7 +44,9 @@ export class CrmComercialActivityService {
       const q = query.q.trim();
       where.OR = [
         { titulo: { contains: q, mode: 'insensitive' } },
+        { descricao: { contains: q, mode: 'insensitive' } },
         { company: { nome: { contains: q, mode: 'insensitive' } } },
+        { contact: { nome: { contains: q, mode: 'insensitive' } } },
       ];
     }
     if (query.recorte === 'hoje') {

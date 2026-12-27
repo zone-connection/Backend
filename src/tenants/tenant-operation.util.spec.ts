@@ -30,6 +30,14 @@ describe('operações do tenant', () => {
       isTenantOperationEnabled({ captacao: false }, 'captacao'),
       false,
     );
+    assert.equal(
+      isTenantOperationEnabled({ imoveisUsados: true }, 'imoveisUsados'),
+      true,
+    );
+    assert.equal(
+      isTenantOperationEnabled({ imoveisUsados: false }, 'imoveisUsados'),
+      false,
+    );
   });
 
   it('reativar não exige apagar o funil — só a flag volta a true', () => {
@@ -37,6 +45,11 @@ describe('operações do tenant', () => {
     const again = mergeOperationModules(stored, { captacao: true });
     assert.equal(again.captacao, true);
     assert.equal(again.funil, true);
+    const usados = mergeOperationModules(
+      { imoveisUsados: false },
+      { imoveisUsados: true },
+    );
+    assert.equal(usados.imoveisUsados, true);
     const blocked = mergeOperationModules(
       { locacao: true, parcerias: true },
       { locacao: true, parcerias: true },

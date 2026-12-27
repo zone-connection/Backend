@@ -27,7 +27,7 @@ export function isTenantOperationEnabled(
   modules: Record<string, boolean> | null | undefined,
   key: TenantOperationKey,
 ): boolean {
-  if (key === 'imoveisUsados' || key === 'locacao' || key === 'parcerias') {
+  if (key === 'locacao' || key === 'parcerias') {
     return false;
   }
   if (typeof modules?.[key] === 'boolean') return modules[key] === true;
@@ -53,7 +53,7 @@ export function mergeOperationModules(
 ): Record<string, boolean> {
   const next = { ...current };
   for (const key of TENANT_OPERATION_KEYS) {
-    if (key === 'imoveisUsados' || key === 'locacao' || key === 'parcerias') {
+    if (key === 'locacao' || key === 'parcerias') {
       next[key] = false;
       continue;
     }
