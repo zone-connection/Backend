@@ -387,6 +387,22 @@ export class FinanceiroController {
     );
   }
 
+  @Post("comissoes/:id/pagamentos/:papel")
+  @Roles(Role.admin, Role.super_admin, Role.financeiro)
+  pagarObrigacaoComissao(
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("papel") papel: string,
+    @Body() dto: PagarParcelaComissaoDto,
+    @CurrentUser() requester: AuthenticatedUser,
+  ) {
+    return this.financeiroService.pagarObrigacaoComissao(
+      id,
+      papel,
+      dto,
+      requester,
+    );
+  }
+
   @Patch("comissoes/:id")
   @Roles(Role.admin, Role.super_admin, Role.financeiro)
   updateComissao(

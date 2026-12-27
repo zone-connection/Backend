@@ -2203,6 +2203,62 @@ export class FinanceiroService {
     return this.mapComissao(saved, requester);
   }
 
+  async pagarObrigacaoComissao(
+    id: string,
+    papel: string,
+    dto: PagarParcelaComissaoDto,
+    requester: AuthenticatedUser,
+  ) {
+    this.assertComissaoWrite(requester);
+    const papeis = new Set([
+      "corretor",
+      "gerente",
+      "iss",
+      "tributos",
+      "premiacao_corretor",
+      "premiacao_imposto",
+      "premiacao_gerente",
+    ]);
+    if (!papeis.has(papel)) {
+      throw new BadRequestException("Pagamento de comissão inválido.");
+    }
+    const existing = await this.findComissaoOrFail(id, requester);
+    if (existing.status === FinanceiroComissaoStatus.rascunho) {
+      throw new BadRequestException(
+        "Rascunho ainda não pode registrar pagamento.",
+      );
+    }
+    await this.syncTitulosDaComissao(existing);
+    const titulos = await this.prisma.financeiroTitulo.findMany({
+      where: {
+        tenantId: existing.tenantId,
+        comissaoId: id,
+        tipo: FinanceiroTituloTipo.pagar,
+        comissaoPapel: papel,
+      },
+    });
+    if (titulos.length === 0) {
+      throw new BadRequestException(
+        "Esta comissão não possui esse pagamento em aberto.",
+      );
+    }
+    const abertos = titulos.filter(
+      (titulo) =>
+        titulo.status !== FinanceiroTituloStatus.pago &&
+        titulo.status !== FinanceiroTituloStatus.cancelado,
+    );
+    if (abertos.length === 0) {
+      throw new BadRequestException("Este pagamento já foi registrado.");
+    }
+    for (const titulo of abertos) {
+      await this.baixarTitulo(titulo.id, dto, requester);
+    }
+    return this.mapComissao(
+      await this.loadComissaoParaMapa(id, existing.tenantId),
+      requester,
+    );
+  }
+
   async removeComissao(id: string, requester: AuthenticatedUser) {
     this.assertComissaoWrite(requester);
     const existing = await this.findComissaoOrFail(id, requester);
@@ -4603,6 +4659,38 @@ export class FinanceiroService {
       percentualPremiacaoGerente: Number(row.percentualPremiacaoGerente),
       valorPremiacaoGerente: Number(row.valorPremiacaoGerente),
       valorPremiacaoRestante: Number(row.valorPremiacaoRestante),
+      pagamentos: (row.titulos ?? [])
+        .filter(
+          (titulo) =>
+            String(titulo.tipo) === FinanceiroTituloTipo.pagar &&
+            [
+              "corretor",
+              "gerente",
+              "iss",
+              "tributos",
+              "premiacao_corretor",
+              "premiacao_imposto",
+              "premiacao_gerente",
+            ].includes(titulo.comissaoPapel ?? ""),
+        )
+        .map((titulo) => ({
+          id: titulo.id,
+          papel: titulo.comissaoPapel,
+          valor: Number(titulo.valor),
+          status: String(titulo.status),
+          vencimento: isoDateOnly(
+            titulo.vencimento instanceof Date
+              ? titulo.vencimento
+              : new Date(titulo.vencimento),
+          ),
+          dataPagamento: titulo.dataPagamento
+            ? isoDateOnly(
+                titulo.dataPagamento instanceof Date
+                  ? titulo.dataPagamento
+                  : new Date(titulo.dataPagamento),
+              )
+            : null,
+        })),
     };
     if (isCorretorLike(requester.role) && !this.veVendasGerais(requester)) {
       const {
@@ -4629,6 +4717,7 @@ export class FinanceiroService {
         valorPremiacaoRestante: _valorPremiacaoRestante,
         quantidadeParcelas: _quantidadeParcelas,
         parcelas: _parcelasRecebimento,
+        pagamentos: _pagamentos,
         ...corretorResult
       } = result;
       return corretorResult;
@@ -5325,14 +5414,27 @@ export class FinanceiroService {
       where: {
         tenantId,
         status: { not: FinanceiroComissaoStatus.rascunho },
-        OR: [
-          { status: FinanceiroComissaoStatus.paga },
-          { titulos: { none: {} } },
-        ],
+      },
+      include: {
+        titulos: { select: { comissaoPapel: true } },
       },
     });
     for (const row of rows) {
-      await this.syncTitulosDaComissao(row);
+      const papeis = new Set(
+        row.titulos.map((titulo) => titulo.comissaoPapel ?? ""),
+      );
+      const faltaPagamento =
+        (Number(row.valorCorretor) >= 0.01 && !papeis.has("corretor")) ||
+        (Number(row.valorGerente) >= 0.01 && !papeis.has("gerente")) ||
+        (Number(row.valorIss) >= 0.01 && !papeis.has("iss")) ||
+        (Number(row.valorTributos) >= 0.01 && !papeis.has("tributos"));
+      if (
+        row.status === FinanceiroComissaoStatus.paga ||
+        row.titulos.length === 0 ||
+        faltaPagamento
+      ) {
+        await this.syncTitulosDaComissao(row);
+      }
     }
   }
 
