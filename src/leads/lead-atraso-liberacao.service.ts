@@ -22,6 +22,7 @@ import {
 } from './monitoramento/prazo.util';
 import { isentoDeAtrasoWhere } from './lead-atraso.util';
 import { excludeVendaOuVgvWhere } from './lead-redistribuicao.util';
+import { equipeDestinoRetrabalho } from './retrabalho-destino';
 
 const BATCH = 80;
 const INTERVAL_MS = 5 * 60 * 1000;
@@ -180,6 +181,7 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
         atrasoLiberacaoDestino: true,
         atrasoLiberacaoValor: true,
         atrasoLiberacaoUnidade: true,
+        atrasoLiberacaoVoltaGerente: true,
       },
     });
 
@@ -204,6 +206,7 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
       atrasoLiberacaoDestino: AtrasoLiberacaoDestino;
       atrasoLiberacaoValor: number;
       atrasoLiberacaoUnidade: Parameters<typeof prazoToMs>[1];
+      atrasoLiberacaoVoltaGerente: boolean;
     },
     now: Date,
   ) {
@@ -271,42 +274,82 @@ export class LeadAtrasoLiberacaoService implements OnModuleInit, OnModuleDestroy
       if (ids.length === 0) continue;
 
       const eligible = leads.filter((lead) => ids.includes(lead.id));
-      const data: Prisma.LeadUncheckedUpdateManyInput = {
-        corretorId: null,
-        equipeId: null,
-        origemAtrasoLiberacao: AtrasoLiberacaoDestino.retrabalho,
-        atrasoLiberadoAt: now,
-      };
-      const result = await this.prisma.$transaction(async (tx) => {
-        const updated = await tx.lead.updateMany({
-          where: {
-            id: { in: ids },
-            baseFria: false,
-            corretorId: { not: null },
-            origemAtrasoLiberacao: null,
-            perdidoAt: null,
-            ...excludeVendaOuVgvWhere(bloqueadosSlugs),
-            ...isentoDeAtrasoWhere(ctx.quietSlugs, now),
-          },
-          data,
+      const corretorIds = [
+        ...new Set(
+          eligible
+            .map((lead) => lead.corretorId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
+      const corretores =
+        funil.atrasoLiberacaoVoltaGerente && corretorIds.length > 0
+          ? await this.prisma.user.findMany({
+              where: { id: { in: corretorIds } },
+              select: {
+                id: true,
+                equipeId: true,
+                equipeGerenciada: { select: { id: true } },
+              },
+            })
+          : [];
+      const corretorById = new Map(corretores.map((user) => [user.id, user]));
+      const groups = new Map<string | null, typeof eligible>();
+      for (const lead of eligible) {
+        const corretor = lead.corretorId
+          ? corretorById.get(lead.corretorId)
+          : undefined;
+        const destino = equipeDestinoRetrabalho({
+          voltaGerente: funil.atrasoLiberacaoVoltaGerente,
+          equipeId: lead.equipeId,
+          corretorEquipeId: corretor?.equipeId ?? null,
+          corretorEquipeGerenciadaId: corretor?.equipeGerenciada?.id ?? null,
         });
-        if (updated.count > 0) {
-          await tx.leadReatribuicao.createMany({
-            data: eligible
-              .filter((lead) => lead.corretorId)
-              .map((lead) => ({
-                tenantId: funil.tenantId,
-                leadId: lead.id,
-                fromCorretorId: lead.corretorId,
-                fromEquipeId: lead.equipeId,
-                toCorretorId: null,
-                toEquipeId: null,
-                origem: TriagemOrigem.retrabalho,
-              })),
+        const group = groups.get(destino) ?? [];
+        group.push(lead);
+        groups.set(destino, group);
+      }
+
+      let result = 0;
+      for (const [destinoEquipeId, group] of groups) {
+        const groupIds = group.map((lead) => lead.id);
+        const data: Prisma.LeadUncheckedUpdateManyInput = {
+          corretorId: null,
+          equipeId: destinoEquipeId,
+          origemAtrasoLiberacao: AtrasoLiberacaoDestino.retrabalho,
+          atrasoLiberadoAt: now,
+        };
+        const updated = await this.prisma.$transaction(async (tx) => {
+          const changed = await tx.lead.updateMany({
+            where: {
+              id: { in: groupIds },
+              baseFria: false,
+              corretorId: { not: null },
+              origemAtrasoLiberacao: null,
+              perdidoAt: null,
+              ...excludeVendaOuVgvWhere(bloqueadosSlugs),
+              ...isentoDeAtrasoWhere(ctx.quietSlugs, now),
+            },
+            data,
           });
-        }
-        return updated.count;
-      });
+          if (changed.count > 0) {
+            await tx.leadReatribuicao.createMany({
+              data: group
+                .filter((lead) => lead.corretorId)
+                .map((lead) => ({
+                  tenantId: funil.tenantId,
+                  leadId: lead.id,
+                  fromCorretorId: lead.corretorId,
+                  fromEquipeId: lead.equipeId,
+                  toCorretorId: null,
+                  toEquipeId: destinoEquipeId,
+                  origem: TriagemOrigem.retrabalho,
+                })),
+            });
+          }
+          return changed.count;
+        });
+        result += updated;
+      }
       released += result;
     }
 

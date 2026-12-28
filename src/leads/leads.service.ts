@@ -3361,7 +3361,15 @@ export class LeadsService {
           return true;
         }
         if (lead.origemAtrasoLiberacao === AtrasoLiberacaoDestino.retrabalho) {
-          return this.canManageRetrabalho(requester);
+          if (!this.canManageRetrabalho(requester)) return false;
+          if (
+            requester.role === Role.gerente &&
+            lead.equipeId &&
+            !gerenteEquipeIds?.has(lead.equipeId)
+          ) {
+            return false;
+          }
+          return true;
         }
         if (!lead.corretorId) {
           if (requester.role === Role.analista) {

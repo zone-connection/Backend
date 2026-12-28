@@ -2476,6 +2476,8 @@ model Funil {
   atrasoLiberacaoDestino  AtrasoLiberacaoDestino  @default(retrabalho)
   atrasoLiberacaoValor    Int                     @default(24)
   atrasoLiberacaoUnidade  PrazoUnidade            @default(horas)
+  /// Ligado: o retrabalho volta ao pool da equipe. Desligado: volta ao pool geral.
+  atrasoLiberacaoVoltaGerente Boolean             @default(false)
   /// Pool "Chegaram": envia automaticamente para corretores online.
   /// Quando a fila rotativa está ligada, ela assume a distribuição na criação do lead.
   distribuicaoAutoAtiva   Boolean                 @default(false)

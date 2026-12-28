@@ -266,6 +266,7 @@ const OPERACAO_STATEMENTS = [
       ADD COLUMN IF NOT EXISTS "prazoAdiado" BOOLEAN NOT NULL DEFAULT false
   `,
   `CREATE UNIQUE INDEX IF NOT EXISTS "leads_convertedTenantId_key" ON "leads"("convertedTenantId")`,
+  `ALTER TABLE "funis" ADD COLUMN IF NOT EXISTS "atrasoLiberacaoVoltaGerente" BOOLEAN NOT NULL DEFAULT false`,
   `
     DO $$ BEGIN
       ALTER TABLE "leads"
