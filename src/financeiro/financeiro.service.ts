@@ -70,6 +70,16 @@ import { UpdateTitulosGrupoDto } from "./dto/update-titulos-grupo.dto";
 import { RenovarDespesasDto } from "./dto/renovar-despesas.dto";
 import { RenovarRecebimentosDto } from "./dto/renovar-recebimentos.dto";
 import { randomUUID } from "crypto";
+import {
+  papelComissaoBase,
+  papelTituloParticipante,
+  principaisDaParticipacao,
+  somarFatiasPorPapel,
+  validarFatiasComissao,
+  validarParticipantesVenda,
+  type FatiaComissaoInput,
+  type ParticipanteVendaInput,
+} from "../documentacao/venda-participacao.util";
 
 const MESES_CURTOS = [
   "Jan",
@@ -1653,6 +1663,29 @@ export class FinanceiroService {
         empreendimento: { select: { nome: true } },
         construtora: { select: { nome: true } },
         proposta: { select: { unidade: true } },
+        participantes: {
+          select: {
+            userId: true,
+            papel: true,
+            percentualVgv: true,
+            principal: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                equipeId: true,
+                equipe: {
+                  select: {
+                    id: true,
+                    name: true,
+                    gerenteId: true,
+                    gerente: { select: { id: true, name: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
       },
       orderBy: [{ dataVenda: "desc" }, { createdAt: "desc" }],
     });
@@ -1676,6 +1709,17 @@ export class FinanceiroService {
             gerenteId: row.gerente?.id ?? corretor?.equipe?.gerenteId ?? null,
             gerente: row.gerente?.name ?? corretor?.equipe?.gerente.name ?? "",
             origem: row.origem === "usado" ? "usado" : "lancamento",
+            participantes: row.participantes.map((item) => ({
+              userId: item.userId,
+              papel: item.papel,
+              percentualVgv: Number(item.percentualVgv),
+              principal: item.principal,
+              nome: item.user.name,
+              equipeId: item.user.equipeId,
+              equipe: item.user.equipe?.name ?? "",
+              gerenteId: item.user.equipe?.gerenteId ?? null,
+              gerente: item.user.equipe?.gerente.name ?? "",
+            })),
           };
         })
         // createComissao exige corretor — não oferece venda sem dono.
@@ -1688,13 +1732,17 @@ export class FinanceiroService {
     const tenantId = resolveFinanceiroTenantId(requester);
     const where: Prisma.FinanceiroComissaoWhereInput = { tenantId };
     if (isCorretorLike(requester.role) && !this.veVendasGerais(requester)) {
-      where.corretorId = requester.id;
+      where.OR = [
+        { corretorId: requester.id },
+        { fatias: { some: { userId: requester.id } } },
+      ];
     }
     if (requester.role === Role.gerente) {
       // Inclui comissão sem equipe (equipeId null) se o gerente estiver no snapshot.
       where.OR = [
         { equipeRegistro: { gerenteId: requester.id } },
         { gerenteId: requester.id },
+        { fatias: { some: { userId: requester.id } } },
       ];
     }
     if (
@@ -1713,6 +1761,9 @@ export class FinanceiroService {
           select: { construtora: { select: { nome: true } } },
         },
         parcelas: { orderBy: { numero: "asc" } },
+        fatias: {
+          include: { user: { select: { id: true, name: true } } },
+        },
         titulos: {
           select: {
             id: true,
@@ -1771,6 +1822,7 @@ export class FinanceiroService {
         lead: { select: { corretor: { select: corretorSelect } } },
         gerente: { select: { id: true, name: true } },
         empreendimento: { select: { nome: true } },
+        participantes: true,
       },
     });
     if (!doc || !isStatusVendido(doc.status2) || !doc.vgv || doc.vgv <= 0) {
@@ -1784,7 +1836,8 @@ export class FinanceiroService {
     const gerenteNome =
       doc.gerente?.name ?? corretor.equipe?.gerente.name ?? "";
     const isDraft = dto.status === FinanceiroComissaoStatus.rascunho;
-    const values = this.calculateComissaoDoLancamento(doc.vgv, dto, {
+    const lancamento = this.comPercentuaisDasFatias(dto);
+    const values = this.calculateComissaoDoLancamento(doc.vgv, lancamento, {
       allowIncomplete: isDraft,
     });
     const premiacao = this.calculatePremiacao(dto, {
@@ -1816,6 +1869,10 @@ export class FinanceiroService {
     const saved = await this.persistParcelasRecebimento(row, dto, {
       allowIncomplete: isDraft,
     });
+    await this.persistFatiasDaComissao(saved, dto.fatias);
+    if (dto.participantes?.length && doc.id) {
+      await this.atualizarParticipacaoDaVenda(doc.id, tenantId, dto.participantes);
+    }
     await this.syncTitulosDaComissao(saved);
     return this.mapComissao(
       await this.loadComissaoParaMapa(saved.id, saved.tenantId),
@@ -2041,6 +2098,14 @@ export class FinanceiroService {
     if (!isDraft && vgv <= 0) {
       throw new BadRequestException("Informe o valor da venda.");
     }
+    const fatiasUpdate = dto.fatias;
+    const somasFatias = fatiasUpdate?.length
+      ? somarFatiasPorPapel(fatiasUpdate)
+      : null;
+    if (fatiasUpdate?.length) {
+      const erroFatias = validarFatiasComissao(fatiasUpdate);
+      if (erroFatias) throw new BadRequestException(erroFatias);
+    }
     const percentages = {
       percentualImobiliaria:
         dto.percentualImobiliaria ?? Number(existing.percentualImobiliaria),
@@ -2048,9 +2113,13 @@ export class FinanceiroService {
       percentualTributos:
         dto.percentualTributos ?? Number(existing.percentualTributos),
       percentualCorretor:
-        dto.percentualCorretor ?? Number(existing.percentualCorretor),
+        somasFatias?.percentualCorretor ??
+        dto.percentualCorretor ??
+        Number(existing.percentualCorretor),
       percentualGerente:
-        dto.percentualGerente ?? Number(existing.percentualGerente),
+        somasFatias?.percentualGerente ??
+        dto.percentualGerente ??
+        Number(existing.percentualGerente),
       percentualCaixa: dto.percentualCaixa ?? Number(existing.percentualCaixa),
       percentualSocios:
         dto.percentualSocios ?? Number(existing.percentualSocios),
@@ -2125,6 +2194,14 @@ export class FinanceiroService {
       allowIncomplete: isDraft,
       keepExistingIfOmitted: true,
     });
+    await this.persistFatiasDaComissao(saved, dto.fatias);
+    if (dto.participantes?.length && existing.documentacaoId) {
+      await this.atualizarParticipacaoDaVenda(
+        existing.documentacaoId,
+        existing.tenantId,
+        dto.participantes,
+      );
+    }
     await this.syncTitulosDaComissao(saved);
     return this.mapComissao(
       await this.loadComissaoParaMapa(saved.id, saved.tenantId),
@@ -4516,6 +4593,13 @@ export class FinanceiroService {
         construtora?: { nome: string } | null;
       } | null;
       notaFiscal?: { construtora?: string | null } | null;
+      fatias?: Array<{
+        userId: string;
+        papel: string;
+        percentual: Prisma.Decimal | number;
+        valor: Prisma.Decimal | number;
+        user?: { id: string; name: string } | null;
+      }>;
     },
     requester: AuthenticatedUser,
   ) {
@@ -4634,10 +4718,18 @@ export class FinanceiroService {
       titulos: _titulos,
       documentacao: _documentacao,
       notaFiscal: _notaFiscal,
+      fatias: _fatias,
       ...comissao
     } = row;
     const result = {
       ...comissao,
+      fatias: (row.fatias ?? []).map((fatia) => ({
+        userId: fatia.userId,
+        papel: fatia.papel,
+        percentual: Number(fatia.percentual),
+        valor: Number(fatia.valor),
+        nome: fatia.user?.name ?? "",
+      })),
       construtora:
         row.documentacao?.construtora?.nome?.trim() ||
         row.notaFiscal?.construtora?.trim() ||
@@ -4688,7 +4780,7 @@ export class FinanceiroService {
               "premiacao_corretor",
               "premiacao_imposto",
               "premiacao_gerente",
-            ].includes(titulo.comissaoPapel ?? ""),
+            ].includes(papelComissaoBase(titulo.comissaoPapel)),
         )
         .map((titulo) => ({
           id: titulo.id,
@@ -5034,6 +5126,8 @@ export class FinanceiroService {
       valorPremiacaoImposto?: Prisma.Decimal | number;
       valorPremiacaoImobiliaria?: Prisma.Decimal | number;
       valorPremiacaoGerente?: Prisma.Decimal | number;
+      corretorId?: string | null;
+      gerenteId?: string | null;
     },
     parcelasRecebimento?: Array<{
       percentual: Prisma.Decimal | number;
@@ -5041,11 +5135,54 @@ export class FinanceiroService {
       valorCaixa?: Prisma.Decimal | number;
       valorSocios?: Prisma.Decimal | number;
     }>,
+    fatias?: Array<{
+      userId: string;
+      papel: string;
+      valor: Prisma.Decimal | number;
+      nome: string;
+    }>,
   ) {
     const money = (value: Prisma.Decimal | number | undefined) => {
       const n = Number(value);
       return Number.isFinite(n) ? n : 0;
     };
+    const pecasPessoas =
+      fatias && fatias.length > 0
+        ? fatias.map((fatia) => ({
+            papel: papelTituloParticipante(
+              fatia.papel === "gerente" ? "gerente" : "corretor",
+              fatia.userId,
+              fatia.papel === "gerente" ? row.gerenteId : row.corretorId,
+            ),
+            label: fatia.papel === "gerente" ? "Gerente" : "Corretor",
+            tipo: FinanceiroTituloTipo.pagar,
+            valor: money(fatia.valor),
+            categoria:
+              fatia.papel === "gerente" ? "Comissão gerente" : "Comissão corretor",
+            centro:
+              fatia.papel === "gerente" ? "Comissão gerente" : "Comissão corretor",
+            parceiroNome: fatia.nome.trim() || (fatia.papel === "gerente" ? "Gerente" : "Corretor"),
+          }))
+        : [
+            {
+              papel: "corretor",
+              label: "Corretor",
+              tipo: FinanceiroTituloTipo.pagar,
+              valor: money(row.valorCorretor),
+              categoria: "Comissão corretor",
+              centro: "Comissão corretor",
+              parceiroNome: row.corretor.trim() || "Corretor",
+            },
+            {
+              papel: "gerente",
+              label: "Gerente",
+              tipo: FinanceiroTituloTipo.pagar,
+              valor: money(row.valorGerente),
+              categoria: "Comissão gerente",
+              centro: "Comissão gerente",
+              parceiroNome: row.gerente.trim() || "Gerente",
+            },
+          ];
     const pecas: Array<{
       papel: string;
       label: string;
@@ -5073,24 +5210,7 @@ export class FinanceiroService {
         centro: "",
         parceiroNome: "Sócios",
       },
-      {
-        papel: "corretor",
-        label: "Corretor",
-        tipo: FinanceiroTituloTipo.pagar,
-        valor: money(row.valorCorretor),
-        categoria: "Comissão corretor",
-        centro: "Comissão corretor",
-        parceiroNome: row.corretor.trim() || "Corretor",
-      },
-      {
-        papel: "gerente",
-        label: "Gerente",
-        tipo: FinanceiroTituloTipo.pagar,
-        valor: money(row.valorGerente),
-        categoria: "Comissão gerente",
-        centro: "Comissão gerente",
-        parceiroNome: row.gerente.trim() || "Gerente",
-      },
+      ...pecasPessoas,
       {
         papel: "iss",
         label: "ISS",
@@ -5556,9 +5676,19 @@ export class FinanceiroService {
       where: { tenantId: row.tenantId, comissaoId: row.id },
       orderBy: { numero: "asc" },
     });
+    const fatias = await this.prisma.financeiroComissaoFatia.findMany({
+      where: { comissaoId: row.id },
+      include: { user: { select: { name: true } } },
+    });
     const pecas = this.pecasFinanceirasDaComissao(
       row,
       parcelas.length > 1 ? parcelas : undefined,
+      fatias.map((fatia) => ({
+        userId: fatia.userId,
+        papel: fatia.papel,
+        valor: fatia.valor,
+        nome: fatia.user.name,
+      })),
     );
     const chavePeca = (papel: string | null | undefined, parcela: string) =>
       `${papel ?? ""}|${parcela}`;
@@ -5834,6 +5964,107 @@ export class FinanceiroService {
     });
   }
 
+  private comPercentuaisDasFatias<T extends {
+    percentualCorretor: number;
+    percentualGerente: number;
+    fatias?: FatiaComissaoInput[];
+  }>(dto: T): T {
+    if (!dto.fatias?.length) return dto;
+    const erro = validarFatiasComissao(dto.fatias);
+    if (erro) throw new BadRequestException(erro);
+    return { ...dto, ...somarFatiasPorPapel(dto.fatias) };
+  }
+
+  private async persistFatiasDaComissao(
+    row: {
+      id: string;
+      comissaoLiquida: Prisma.Decimal | number;
+      valorCorretor: Prisma.Decimal | number;
+      valorGerente: Prisma.Decimal | number;
+    },
+    fatias?: FatiaComissaoInput[],
+  ) {
+    if (!fatias) return;
+    if (fatias.length === 0) {
+      await this.prisma.financeiroComissaoFatia.deleteMany({
+        where: { comissaoId: row.id },
+      });
+      return;
+    }
+    const erro = validarFatiasComissao(fatias);
+    if (erro) throw new BadRequestException(erro);
+    const liquida = Number(row.comissaoLiquida);
+    const valores = fatias.map((fatia) => ({
+      ...fatia,
+      valor: Math.round(((liquida * fatia.percentual) / 100) * 100) / 100,
+    }));
+    const ajustar = (papel: "corretor" | "gerente", alvo: number) => {
+      const doPapel = valores.filter((item) => item.papel === papel);
+      if (doPapel.length === 0) return;
+      const soma = doPapel.reduce((total, item) => total + item.valor, 0);
+      const delta = Math.round((alvo - soma) * 100) / 100;
+      doPapel[doPapel.length - 1].valor =
+        Math.round((doPapel[doPapel.length - 1].valor + delta) * 100) / 100;
+    };
+    ajustar("corretor", Number(row.valorCorretor));
+    ajustar("gerente", Number(row.valorGerente));
+    await this.prisma.$transaction([
+      this.prisma.financeiroComissaoFatia.deleteMany({
+        where: { comissaoId: row.id },
+      }),
+      this.prisma.financeiroComissaoFatia.createMany({
+        data: valores.map((fatia) => ({
+          comissaoId: row.id,
+          userId: fatia.userId,
+          papel: fatia.papel,
+          percentual: fatia.percentual,
+          valor: fatia.valor,
+        })),
+      }),
+    ]);
+  }
+
+  private async atualizarParticipacaoDaVenda(
+    documentacaoId: string,
+    tenantId: string,
+    participantes: ParticipanteVendaInput[],
+  ) {
+    const erro = validarParticipantesVenda(participantes);
+    if (erro) throw new BadRequestException(erro);
+    const ids = participantes.map((item) => item.userId);
+    const users = await this.prisma.user.findMany({
+      where: { tenantId, id: { in: ids } },
+      select: { id: true },
+    });
+    if (users.length !== ids.length) {
+      throw new BadRequestException("Participante inválido.");
+    }
+    const principais = principaisDaParticipacao(participantes);
+    await this.prisma.$transaction([
+      this.prisma.documentacaoParticipante.deleteMany({
+        where: { documentacaoId },
+      }),
+      this.prisma.documentacaoParticipante.createMany({
+        data: participantes.map((item) => ({
+          documentacaoId,
+          userId: item.userId,
+          papel: item.papel,
+          percentualVgv: item.percentualVgv,
+          principal:
+            (item.papel === "corretor" && item.userId === principais.corretorId) ||
+            (item.papel === "gerente" && item.userId === principais.gerenteId),
+        })),
+      }),
+      this.prisma.documentacao.update({
+        where: { id: documentacaoId },
+        data: {
+          corretorId: principais.corretorId,
+          gerenteId: principais.gerenteId,
+        },
+      }),
+    ]);
+  }
+
   private loadComissaoParaMapa(id: string, tenantId: string) {
     return this.prisma.financeiroComissao.findFirstOrThrow({
       where: { id, tenantId },
@@ -5843,6 +6074,9 @@ export class FinanceiroService {
           select: { construtora: { select: { nome: true } } },
         },
         parcelas: { orderBy: { numero: "asc" } },
+        fatias: {
+          include: { user: { select: { id: true, name: true } } },
+        },
         titulos: {
           select: {
             id: true,

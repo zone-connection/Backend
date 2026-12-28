@@ -43,6 +43,7 @@ export function documentacaoVinculadaAoCorretorWhere(
       {
         AND: [{ corretorId: null }, { lead: { corretorId: { in: ids } } }],
       },
+      { participantes: { some: { userId: { in: ids } } } },
     ],
   };
 }

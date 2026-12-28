@@ -434,6 +434,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
     );
   }
   try {
+    await ensureRateioVendaSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar o rateio da venda.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
     await ensureLeadAtribuicaoSchema(prisma);
   } catch (err) {
     logger.error(
@@ -973,6 +981,51 @@ export async function ensureComissaoSemPrevisaoSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(`
     ALTER TABLE "financeiro_comissoes"
       ALTER COLUMN "dataPrevistaRecebimento" DROP NOT NULL
+  `);
+}
+
+export async function ensureRateioVendaSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "documentacao_participantes" (
+      "id" TEXT NOT NULL,
+      "documentacaoId" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "papel" TEXT NOT NULL,
+      "percentualVgv" DECIMAL(7, 4) NOT NULL,
+      "principal" BOOLEAN NOT NULL DEFAULT false,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "documentacao_participantes_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "documentacao_participantes_documentacaoId_userId_key"
+      ON "documentacao_participantes"("documentacaoId", "userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "documentacao_participantes_userId_idx"
+      ON "documentacao_participantes"("userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "financeiro_comissao_fatias" (
+      "id" TEXT NOT NULL,
+      "comissaoId" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "papel" TEXT NOT NULL,
+      "percentual" DECIMAL(7, 4) NOT NULL,
+      "valor" DECIMAL(18, 2) NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "financeiro_comissao_fatias_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "financeiro_comissao_fatias_comissaoId_userId_key"
+      ON "financeiro_comissao_fatias"("comissaoId", "userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "financeiro_comissao_fatias_userId_idx"
+      ON "financeiro_comissao_fatias"("userId")
   `);
 }
 

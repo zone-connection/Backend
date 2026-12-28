@@ -564,6 +564,9 @@ model User {
   // Documentações em que este usuário é o gerente responsável.
   documentacoesComoGerente Documentacao[] @relation("DocumentacaoGerente")
 
+  participacoesVenda DocumentacaoParticipante[]
+  fatiasComissao     FinanceiroComissaoFatia[]
+
   processosAutor    Processo[] @relation("ProcessoAutor")
   processosCorretor Processo[] @relation("ProcessoCorretor")
   processosGerente  Processo[] @relation("ProcessoGerente")
@@ -1626,6 +1629,7 @@ model Documentacao {
   jornada Json?
 
   comissoes FinanceiroComissao[]
+  participantes DocumentacaoParticipante[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1640,6 +1644,26 @@ model Documentacao {
   @@index([createdAt])
   @@index([propostaId])
   @@map("documentacoes")
+}
+
+/// Fatia de VGV de um corretor ou gerente na venda. Sem linhas, vale o crédito antigo.
+model DocumentacaoParticipante {
+  id             String       @id @default(uuid())
+  documentacaoId String
+  documentacao   Documentacao @relation(fields: [documentacaoId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// corretor | gerente
+  papel          String
+  percentualVgv  Decimal      @db.Decimal(7, 4)
+  principal      Boolean      @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([documentacaoId, userId])
+  @@index([userId])
+  @@map("documentacao_participantes")
 }
 
 enum ProcessoStatus {
@@ -4211,6 +4235,7 @@ model FinanceiroComissao {
   notaFiscal      FinanceiroNotaFiscal?   @relation(fields: [notaFiscalId], references: [id], onDelete: SetNull)
   titulos         FinanceiroTitulo[]
   parcelas        FinanceiroComissaoParcela[]
+  fatias          FinanceiroComissaoFatia[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4224,6 +4249,26 @@ model FinanceiroComissao {
   @@index([equipeId])
   @@index([notaFiscalId])
   @@map("financeiro_comissoes")
+}
+
+/// Percentual da comissão líquida de um corretor ou gerente participante.
+model FinanceiroComissaoFatia {
+  id         String             @id @default(uuid())
+  comissaoId String
+  comissao   FinanceiroComissao @relation(fields: [comissaoId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+  /// corretor | gerente
+  papel      String
+  percentual Decimal            @db.Decimal(7, 4)
+  valor      Decimal            @db.Decimal(18, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([comissaoId, userId])
+  @@index([userId])
+  @@map("financeiro_comissao_fatias")
 }
 
 /// Parcela do recebimento da comissão bruta da imobiliária.

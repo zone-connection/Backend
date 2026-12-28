@@ -40,6 +40,7 @@ import {
   status2VendidoWhere,
   sumVgvVendido,
 } from '../common/utils/documentacao-status';
+import { vgvCreditadoParaUsuarios } from '../documentacao/venda-participacao.util';
 import { requireTenantId } from '../common/utils/tenant';
 import {
   hasAnyUserModule,
@@ -317,16 +318,16 @@ export class DashboardService {
         where: docWhereCorretor,
         _count: { _all: true },
       }),
-      this.prisma.documentacao.aggregate({
-        where: {
+      this.somarVgvDasVendas(
+        {
           AND: [
             docWhereCorretor,
             documentacaoVendaNoPeriodoWhere(periodoMes),
             { OR: [status2VendidoWhere(), { vgv: { gt: 0 } }] },
           ],
         },
-        _sum: { vgv: true },
-      }),
+        [requester.id],
+      ),
       this.agendaService.list(
         {
           from: inicioHoje.toISOString(),
@@ -412,7 +413,7 @@ export class DashboardService {
         ),
         vendidos: countStatusVendido(documentacoes),
         emAndamento: countStatusAndamento(documentacoes),
-        vgvVendidoMes: vgvMes._sum.vgv ?? 0,
+        vgvVendidoMes: vgvMes,
       },
       comissao,
       agenda: {
@@ -1004,10 +1005,17 @@ export class DashboardService {
       windows.ano === brasilAgora.getUTCFullYear() &&
       windows.mes === brasilAgora.getUTCMonth();
     /** Entradas/vendas/perdidos/VGV no mês filtrado. */
+    const idsCreditoVgv = corretorIds
+      ? [...new Set([...corretorIds, requester.id])]
+      : null;
     const vgvMesTotal =
-      sumVgvVendido(vgvMes) + (cadastroMes._sum.vgv ?? 0);
+      (idsCreditoVgv
+        ? await this.somarVgvDasVendas(docVendaWhere(mesAtual), idsCreditoVgv)
+        : sumVgvVendido(vgvMes)) + (cadastroMes._sum.vgv ?? 0);
     const vgvMesAntTotal =
-      sumVgvVendido(vgvMesAnt) + (cadastroMesAnt._sum.vgv ?? 0);
+      (idsCreditoVgv
+        ? await this.somarVgvDasVendas(docVendaWhere(mesAnterior), idsCreditoVgv)
+        : sumVgvVendido(vgvMesAnt)) + (cadastroMesAnt._sum.vgv ?? 0);
 
     const temRegistroNoPeriodo =
       entradasMes > 0 ||
@@ -1450,14 +1458,21 @@ export class DashboardService {
     };
 
     if (opts.papel === 'corretor') {
-      where.corretorId = opts.userId;
+      where.OR = [
+        { corretorId: opts.userId },
+        { fatias: { some: { userId: opts.userId } } },
+      ];
     } else if (opts.papel === 'gerente') {
       where.OR = [
         { gerenteId: opts.userId },
         { equipeRegistro: { gerenteId: opts.userId } },
+        { fatias: { some: { userId: opts.userId } } },
       ];
     } else if (opts.corretorIds) {
-      where.corretorId = { in: opts.corretorIds };
+      where.OR = [
+        { corretorId: { in: opts.corretorIds } },
+        { fatias: { some: { userId: { in: opts.corretorIds } } } },
+      ];
     }
 
     const rows = await this.prisma.financeiroComissao.findMany({
@@ -1476,12 +1491,18 @@ export class DashboardService {
         valorCorretor: true,
         valorGerente: true,
         comissaoLiquida: true,
+        fatias: { select: { userId: true, papel: true, valor: true } },
       },
     });
 
     if (rows.length === 0) return emptyComissaoResumo();
 
     const valueOf = (row: (typeof rows)[number]) => {
+      if (row.fatias.length > 0 && opts.papel !== 'admin') {
+        return row.fatias
+          .filter((fatia) => fatia.userId === opts.userId)
+          .reduce((total, fatia) => total + moneyNumber(fatia.valor), 0);
+      }
       if (opts.papel === 'corretor') return moneyNumber(row.valorCorretor);
       if (opts.papel === 'gerente') return moneyNumber(row.valorGerente);
       return moneyNumber(row.comissaoLiquida);
@@ -1538,6 +1559,42 @@ export class DashboardService {
    * Não usa etapa do funil nem eventos de triagem — marcar como vendido
    * num mês com dataVenda em outro não pode mudar o mês da venda.
    */
+  private async somarVgvDasVendas(
+    where: Prisma.DocumentacaoWhereInput,
+    userIds: string[] | null,
+  ) {
+    const docs = await this.prisma.documentacao.findMany({
+      where,
+      select: {
+        vgv: true,
+        status2: true,
+        corretorId: true,
+        gerenteId: true,
+        lead: { select: { corretorId: true } },
+        participantes: { select: { userId: true, percentualVgv: true } },
+      },
+    });
+    return docs.reduce((total, doc) => {
+      if (!isStatusVendido(doc.status2) && !(doc.vgv && doc.vgv > 0)) return total;
+      return (
+        total +
+        vgvCreditadoParaUsuarios(
+          {
+            vgv: doc.vgv,
+            corretorId: doc.corretorId,
+            gerenteId: doc.gerenteId,
+            leadCorretorId: doc.lead?.corretorId,
+            participantes: doc.participantes.map((item) => ({
+              userId: item.userId,
+              percentualVgv: Number(item.percentualVgv),
+            })),
+          },
+          userIds,
+        )
+      );
+    }, 0);
+  }
+
   private async aggregateVendasPorCorretor(
     tenantId: string,
     corretorIds: string[],
@@ -1589,6 +1646,9 @@ export class DashboardService {
         vgv: true,
         status2: true,
         lead: { select: { corretorId: true } },
+        participantes: {
+          select: { userId: true, papel: true, percentualVgv: true },
+        },
       },
     });
     const seenDocs = new Set<string>();
@@ -1597,6 +1657,37 @@ export class DashboardService {
       if (!isStatusVendido(doc.status2) && !temVgv) continue;
       if (seenDocs.has(doc.id)) continue;
       seenDocs.add(doc.id);
+      if (doc.participantes.length > 0) {
+        for (const participante of doc.participantes) {
+          if (
+            participante.papel !== 'corretor' ||
+            !corretorIdSet.has(participante.userId)
+          ) {
+            continue;
+          }
+          if (isStatusVendido(doc.status2)) {
+            markSale(`${doc.leadId ?? doc.id}:${participante.userId}`, participante.userId);
+          }
+          addVgv(
+            participante.userId,
+            vgvCreditadoParaUsuarios(
+              {
+                vgv: doc.vgv,
+                corretorId: doc.corretorId,
+                leadCorretorId: doc.lead?.corretorId,
+                participantes: [
+                  {
+                    userId: participante.userId,
+                    percentualVgv: Number(participante.percentualVgv),
+                  },
+                ],
+              },
+              [participante.userId],
+            ),
+          );
+        }
+        continue;
+      }
       const credited =
         doc.corretorId && corretorIdSet.has(doc.corretorId)
           ? doc.corretorId
@@ -1655,12 +1746,17 @@ export class DashboardService {
     const docs = await this.prisma.documentacao.findMany({
       where: {
         tenantId,
-        gerenteId: { not: null },
         AND: [
           documentacaoOperacionalWhere(),
           status2VendidoWhere(),
           documentacaoVendaNoPeriodoWhere(periodo),
           ...(origem ? [{ lead: { origem } }] : []),
+          {
+            OR: [
+              { gerenteId: { not: null } },
+              { participantes: { some: { papel: 'gerente' } } },
+            ],
+          },
         ],
       },
       select: {
@@ -1672,11 +1768,56 @@ export class DashboardService {
         status2: true,
         gerente: { select: { name: true } },
         lead: { select: { corretorId: true } },
+        participantes: {
+          select: {
+            userId: true,
+            papel: true,
+            percentualVgv: true,
+            user: { select: { name: true } },
+          },
+        },
       },
     });
 
     for (const doc of docs) {
-      if (!isStatusVendido(doc.status2) || !doc.gerenteId) continue;
+      if (!isStatusVendido(doc.status2)) continue;
+      if (doc.participantes.length > 0) {
+        for (const participante of doc.participantes) {
+          if (participante.papel !== 'gerente') continue;
+          if (participante.user?.name) {
+            nomes.set(participante.userId, participante.user.name);
+          }
+          const saleKey = `${participante.userId}:${doc.leadId ?? doc.id}`;
+          if (!countedLeads.has(saleKey)) {
+            countedLeads.add(saleKey);
+            vendas.set(
+              participante.userId,
+              (vendas.get(participante.userId) ?? 0) + 1,
+            );
+          }
+          const value = vgvCreditadoParaUsuarios(
+            {
+              vgv: doc.vgv,
+              corretorId: doc.corretorId,
+              participantes: [
+                {
+                  userId: participante.userId,
+                  percentualVgv: Number(participante.percentualVgv),
+                },
+              ],
+            },
+            [participante.userId],
+          );
+          if (value) {
+            vgv.set(
+              participante.userId,
+              (vgv.get(participante.userId) ?? 0) + value,
+            );
+          }
+        }
+        continue;
+      }
+      if (!doc.gerenteId) continue;
       const corretorId = doc.corretorId ?? doc.lead?.corretorId;
       const excluded = opts?.excludeCorretorIdsByGerente?.get(doc.gerenteId);
       if (corretorId && excluded?.has(corretorId)) continue;
