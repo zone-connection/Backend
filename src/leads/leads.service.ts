@@ -509,6 +509,10 @@ export class LeadsService {
     }
 
     const poolWhere = await this.poolAdminWhere(tenantId);
+    const escopoGerente =
+      requester.role === Role.gerente
+        ? await this.teamScope.getVisibleCorretorIds(requester)
+        : null;
     const [disponiveis, poolCampanhas, equipes, corretores] = await Promise.all([
       this.prisma.lead.count({ where: poolWhere }),
       this.prisma.lead.findMany({
@@ -519,7 +523,12 @@ export class LeadsService {
         },
       }),
       this.prisma.equipe.findMany({
-        where: { tenantId },
+        where: {
+          tenantId,
+          ...(requester.role === Role.gerente
+            ? { gerenteId: requester.id }
+            : {}),
+        },
         select: {
           id: true,
           name: true,
@@ -540,6 +549,7 @@ export class LeadsService {
           tenantId,
           role: { in: [Role.corretor, Role.treinee, Role.gerente] },
           status: UserStatus.ativo,
+          ...(escopoGerente ? { id: { in: escopoGerente } } : {}),
         },
         select: {
           id: true,
@@ -684,6 +694,14 @@ export class LeadsService {
     });
     if (equipes.length !== new Set(equipeIds).size) {
       throw new BadRequestException('Uma ou mais equipes são inválidas.');
+    }
+    if (
+      requester.role === Role.gerente &&
+      equipes.some((equipe) => equipe.gerenteId !== requester.id)
+    ) {
+      throw new ForbiddenException(
+        'Você só pode distribuir leads para a sua equipe.',
+      );
     }
 
     const usaCampanha = dto.alocacoes.some((item) => item.porCampanha?.length);
@@ -847,10 +865,15 @@ export class LeadsService {
       }
 
       const corretorIds = dto.alocacoes.map((a) => a.corretorId);
+      const visiveis = await this.teamScope.getVisibleCorretorIds(requester);
       const corretores = await this.prisma.user.findMany({
         where: {
           tenantId,
-          id: { in: corretorIds },
+          id: {
+            in: visiveis
+              ? corretorIds.filter((id) => visiveis.includes(id))
+              : corretorIds,
+          },
           role: { in: [Role.corretor, Role.treinee, Role.gerente] },
           status: UserStatus.ativo,
         },
@@ -863,7 +886,9 @@ export class LeadsService {
       });
       if (corretores.length !== new Set(corretorIds).size) {
         throw new BadRequestException(
-          'Um ou mais corretores são inválidos ou inativos.',
+          visiveis
+            ? 'Você só pode distribuir leads para a sua equipe.'
+            : 'Um ou mais corretores são inválidos ou inativos.',
         );
       }
 
@@ -1002,11 +1027,13 @@ export class LeadsService {
     }
 
     const porCorretor = dto.porCorretor ?? 1;
+    const visiveis = await this.teamScope.getVisibleCorretorIds(requester);
     const corretores = await this.prisma.user.findMany({
       where: {
         tenantId,
         role: { in: [Role.corretor, Role.treinee, Role.gerente] },
         status: UserStatus.ativo,
+        ...(visiveis ? { id: { in: visiveis } } : {}),
       },
       select: {
         id: true,
