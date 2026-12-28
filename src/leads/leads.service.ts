@@ -1608,7 +1608,7 @@ export class LeadsService {
         !isCorretorLike(requester.role)
       ) {
         throw new ForbiddenException(
-          'Apenas administradores podem ver leads perdidos.',
+          'Você não tem permissão para ver leads perdidos.',
         );
       }
       return this.findLostByTipo(tenantId, ContatoTipo.lead, query, {
@@ -1628,7 +1628,7 @@ export class LeadsService {
       (await this.isSoloTenant(tenantId));
     if (!canViewLostLeads(requester) && !soloCorretor) {
       throw new ForbiddenException(
-        'Apenas administradores podem ver leads perdidos.',
+        'Você não tem permissão para ver leads perdidos.',
       );
     }
 
@@ -2450,6 +2450,11 @@ export class LeadsService {
     requester: AuthenticatedUser,
   ): Promise<LeadEntity> {
     const tenantId = requireTenantId(requester);
+    if (requester.role === Role.gerente && !canViewLostLeads(requester)) {
+      throw new ForbiddenException(
+        'Você não tem permissão para restaurar leads perdidos.',
+      );
+    }
     if (!corretorId?.trim()) {
       throw new BadRequestException('Selecione o corretor que vai receber o lead.');
     }
@@ -2620,6 +2625,11 @@ export class LeadsService {
     if (!lead) {
       throw new NotFoundException('Lead não encontrado.');
     }
+    if (requester.role === Role.gerente && !lead.perdidoAt) {
+      throw new ForbiddenException(
+        'Gerente só pode excluir leads que já estão perdidos.',
+      );
+    }
     if (!lead.perdidoAt && lead.tipo !== ContatoTipo.lead) {
       throw new BadRequestException(
         'Marque o registro como perdido antes de excluí-lo definitivamente.',
@@ -2664,7 +2674,9 @@ export class LeadsService {
       where: {
         tenantId,
         id: { in: unique },
-        OR: [{ perdidoAt: { not: null } }, { tipo: ContatoTipo.lead }],
+        ...(requester.role === Role.gerente
+          ? { perdidoAt: { not: null } }
+          : { OR: [{ perdidoAt: { not: null } }, { tipo: ContatoTipo.lead }] }),
       },
       select: { id: true },
     });

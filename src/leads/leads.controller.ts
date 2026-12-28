@@ -140,10 +140,10 @@ export class LeadsController {
     return this.leadsService.markLostMany(dto.ids, dto.motivo, requester);
   }
 
-  /** Exclusão definitiva em lote — só admin. */
+  /** Exclusão definitiva em lote — admin, ou gerente com a preferência ligada. */
   @Post('perdidos/excluir')
   @UseGuards(RolesGuard)
-  @Roles(Role.admin, Role.super_admin)
+  @Roles(Role.admin, Role.super_admin, Role.gerente)
   removeMany(
     @Body() dto: RemoveLeadsBulkDto,
     @CurrentUser() requester: AuthenticatedUser,
@@ -171,15 +171,15 @@ export class LeadsController {
 
   @Get('perdidos-kpis')
   @UseGuards(RolesGuard)
-  @Roles(Role.admin, Role.super_admin, Role.corretor)
+  @Roles(Role.admin, Role.super_admin, Role.corretor, Role.gerente)
   lostKpis(@CurrentUser() requester: AuthenticatedUser) {
     return this.leadsService.findLostKpis(requester);
   }
 
-  /** Leads perdidos — só admin. Antes de GET :id. */
+  /** Leads perdidos — admin, solo, ou gerente com a preferência ligada. Antes de GET :id. */
   @Get('perdidos')
   @UseGuards(RolesGuard)
-  @Roles(Role.admin, Role.super_admin, Role.corretor)
+  @Roles(Role.admin, Role.super_admin, Role.corretor, Role.gerente)
   findLost(
     @Query() query: QueryLeadsDto,
     @CurrentUser() requester: AuthenticatedUser,
@@ -377,7 +377,7 @@ export class LeadsController {
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   @UseGuards(RolesGuard)
-  @Roles(Role.admin, Role.super_admin)
+  @Roles(Role.admin, Role.super_admin, Role.gerente)
   async remove(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() requester: AuthenticatedUser,

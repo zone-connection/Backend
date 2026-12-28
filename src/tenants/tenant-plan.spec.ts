@@ -74,6 +74,13 @@ describe('módulos de operação no plano', () => {
     assert.equal(next.gerenteVerLeadsGerais, true);
   });
 
+  it('preserva gerentes ver leads perdidos ao normalizar', () => {
+    const next = normalizeModulesForPlano(TenantPlano.ouro, {
+      gerenteVerLeadsPerdidos: true,
+    });
+    assert.equal(next.gerenteVerLeadsPerdidos, true);
+  });
+
   it('preserva a ficha guiada na análise e deixa desligada se não foi escolhida', () => {
     const off = normalizeModulesForPlano(TenantPlano.ouro, {});
     assert.equal(off.fichaAnaliseGuiada, undefined);

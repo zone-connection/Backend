@@ -87,6 +87,9 @@ export const ADMIN_VER_CLIENTES_CORRETOR_KEY = 'adminVerClientesCorretor';
 /** Gerentes veem leads de outras equipes e o pool geral (sem dono). */
 export const GERENTE_VER_LEADS_GERAIS_KEY = 'gerenteVerLeadsGerais';
 
+/** Gerentes têm acesso total à tela de leads perdidos. Nasce desligado. */
+export const GERENTE_VER_LEADS_PERDIDOS_KEY = 'gerenteVerLeadsPerdidos';
+
 /** Corretor, trainee e demais abaixo de gerente podem enviar no inbox WhatsApp. */
 export const WHATSAPP_STAFF_CAN_SEND_KEY = 'whatsappStaffCanSend';
 
@@ -127,6 +130,10 @@ function withNavPrefs(
   if (typeof raw[GERENTE_VER_LEADS_GERAIS_KEY] === 'boolean') {
     normalized[GERENTE_VER_LEADS_GERAIS_KEY] =
       raw[GERENTE_VER_LEADS_GERAIS_KEY];
+  }
+  if (typeof raw[GERENTE_VER_LEADS_PERDIDOS_KEY] === 'boolean') {
+    normalized[GERENTE_VER_LEADS_PERDIDOS_KEY] =
+      raw[GERENTE_VER_LEADS_PERDIDOS_KEY];
   }
   if (typeof raw[WHATSAPP_STAFF_CAN_SEND_KEY] === 'boolean') {
     normalized[WHATSAPP_STAFF_CAN_SEND_KEY] =
