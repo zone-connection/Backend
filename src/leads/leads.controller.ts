@@ -244,8 +244,6 @@ export class LeadsController {
   }
 
   @Get(':id/atribuicoes')
-  @UseGuards(RolesGuard)
-  @Roles(Role.admin)
   historicoAtribuicao(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() requester: AuthenticatedUser,

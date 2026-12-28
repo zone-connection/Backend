@@ -2942,11 +2942,7 @@ export class LeadsService {
   }
 
   async historicoAtribuicao(id: string, requester: AuthenticatedUser) {
-    if (requester.role !== Role.admin) {
-      throw new ForbiddenException(
-        'Somente o admin da imobiliária vê o histórico de distribuição.',
-      );
-    }
+    await this.findOne(id, requester);
     const tenantId = requireTenantId(requester);
     const rows = await this.prisma.$queryRaw<
       Array<{
