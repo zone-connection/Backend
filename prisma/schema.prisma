@@ -289,6 +289,7 @@ model Tenant {
   muralChaveMovimentos           MuralChaveMovimento[]
   vendaUsadoPosVendas            VendaUsadoPosVenda[]
   vendaUsadoPosVendaPendencias   VendaUsadoPosVendaPendencia[]
+  vendaUsadoParticipantes        VendaUsadoParticipante[]
   proprietarioPortalAcessos      ProprietarioPortalAcesso[]
   parcerias                      Parceria[]
   equipeFunis                    EquipeFunil[]
@@ -565,6 +566,7 @@ model User {
   documentacoesComoGerente Documentacao[] @relation("DocumentacaoGerente")
 
   participacoesVenda DocumentacaoParticipante[]
+  participacoesVendaUsado VendaUsadoParticipante[]
   fatiasComissao     FinanceiroComissaoFatia[]
 
   processosAutor    Processo[] @relation("ProcessoAutor")
@@ -3276,6 +3278,7 @@ model VendaUsado {
   prazoAdiado       Boolean  @default(false)
 
   vinculos   VendaUsadoVinculo[]
+  participantes VendaUsadoParticipante[]
   historicos VendaUsadoHistorico[]
   visitas    VendaUsadoVisita[]
   propostas  VendaUsadoProposta[]
@@ -3298,6 +3301,29 @@ model VendaUsado {
   @@index([tenantId, lastMovementAt])
   @@index([tenantId, prazoDueAt])
   @@map("vendas_usado")
+}
+
+/// Fatia de VGV de um corretor ou gerente na venda de usado. Sem linhas, o crédito fica com o responsável.
+model VendaUsadoParticipante {
+  id            String     @id @default(uuid())
+  tenantId      String
+  tenant        Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  vendaUsadoId  String
+  vendaUsado    VendaUsado @relation(fields: [vendaUsadoId], references: [id], onDelete: Cascade)
+  userId        String
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// corretor | gerente
+  papel         String
+  percentualVgv Decimal    @db.Decimal(7, 4)
+  principal     Boolean    @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([vendaUsadoId, userId])
+  @@index([tenantId])
+  @@index([userId])
+  @@map("venda_usado_participantes")
 }
 
 model VendaUsadoVinculo {

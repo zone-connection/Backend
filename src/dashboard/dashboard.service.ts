@@ -3236,26 +3236,51 @@ export class DashboardService {
         tenantId,
         status: VendaUsadoFechamentoStatus.concluido,
         canceladoAt: null,
-        responsavelId: { in: ids },
-        OR: [
-          { concluidoAt: { gte: periodo.inicio, lt: periodo.fim } },
+        AND: [
           {
-            concluidoAt: null,
-            updatedAt: { gte: periodo.inicio, lt: periodo.fim },
+            OR: [
+              { responsavelId: { in: ids } },
+              {
+                vendaUsado: {
+                  participantes: { some: { userId: { in: ids } } },
+                },
+              },
+            ],
+          },
+          {
+            OR: [
+              { concluidoAt: { gte: periodo.inicio, lt: periodo.fim } },
+              {
+                concluidoAt: null,
+                updatedAt: { gte: periodo.inicio, lt: periodo.fim },
+              },
+            ],
           },
         ],
       },
-      select: { vendaUsadoId: true, responsavelId: true },
+      select: {
+        vendaUsadoId: true,
+        responsavelId: true,
+        vendaUsado: {
+          select: {
+            participantes: { select: { userId: true, papel: true } },
+          },
+        },
+      },
     });
     const seenVenda = new Set<string>();
     const counts = new Map<string, number>();
     for (const row of fechamentos) {
       if (seenVenda.has(row.vendaUsadoId)) continue;
       seenVenda.add(row.vendaUsadoId);
-      counts.set(
-        row.responsavelId,
-        (counts.get(row.responsavelId) ?? 0) + 1,
-      );
+      const corretores = row.vendaUsado.participantes
+        .filter((item) => item.papel === 'corretor')
+        .map((item) => item.userId);
+      const creditados = corretores.length > 0 ? corretores : [row.responsavelId];
+      for (const userId of creditados) {
+        if (!ids.includes(userId)) continue;
+        counts.set(userId, (counts.get(userId) ?? 0) + 1);
+      }
     }
     return counts;
   }

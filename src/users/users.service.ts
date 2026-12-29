@@ -981,6 +981,7 @@ export class UsersService {
     await keep(tx.captacao, 'responsavelId');
     await clear(tx.captacaoHistorico, 'autorId');
     await keep(tx.vendaUsado, 'responsavelId');
+    await tx.vendaUsadoParticipante.deleteMany({ where: { userId } });
     await clear(tx.vendaUsado, 'posVendaRecusadoPorId');
     await clear(tx.vendaUsadoHistorico, 'autorId');
     await keep(tx.vendaUsadoVisita, 'responsavelId');

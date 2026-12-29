@@ -1027,6 +1027,32 @@ export async function ensureRateioVendaSchema(prisma: PrismaService) {
     CREATE INDEX IF NOT EXISTS "financeiro_comissao_fatias_userId_idx"
       ON "financeiro_comissao_fatias"("userId")
   `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "venda_usado_participantes" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "vendaUsadoId" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "papel" TEXT NOT NULL,
+      "percentualVgv" DECIMAL(7, 4) NOT NULL,
+      "principal" BOOLEAN NOT NULL DEFAULT false,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "venda_usado_participantes_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "venda_usado_participantes_vendaUsadoId_userId_key"
+      ON "venda_usado_participantes"("vendaUsadoId", "userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "venda_usado_participantes_tenantId_idx"
+      ON "venda_usado_participantes"("tenantId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "venda_usado_participantes_userId_idx"
+      ON "venda_usado_participantes"("userId")
+  `);
 }
 
 export async function ensureLeadAtribuicaoSchema(prisma: PrismaService) {
