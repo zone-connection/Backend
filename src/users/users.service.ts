@@ -700,6 +700,9 @@ export class UsersService {
         ...(dto.cor !== undefined ? { cor: normalizeCor(dto.cor) } : {}),
         ...(dto.role !== undefined ? { role: dto.role } : {}),
         ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.status === UserStatus.inativo && isCorretorLike(roleEfetivo)
+          ? { equipeId: null }
+          : {}),
         ...(dto.avatar !== undefined ? { avatar: dto.avatar } : {}),
         ...(dto.financeiroCanView !== undefined
           ? { financeiroCanView: true }
@@ -841,7 +844,13 @@ export class UsersService {
     if (id === requester.id && status === UserStatus.inativo) {
       throw new ForbiddenException('Você não pode inativar a própria conta.');
     }
-    await this.ensureExists(id, tenantId);
+    const atual = await this.prisma.user.findFirst({
+      where: { id, tenantId },
+      select: { id: true, role: true },
+    });
+    if (!atual) {
+      throw new NotFoundException('Usuário não encontrado.');
+    }
 
     if (status === UserStatus.inativo) {
       await this.presence.closeOpenSegments(id);
@@ -854,6 +863,9 @@ export class UsersService {
         ...(status === UserStatus.inativo
           ? { hashedRefreshToken: null }
           : { failedLoginAttempts: 0, lockedUntil: null }),
+        ...(status === UserStatus.inativo && isCorretorLike(atual.role)
+          ? { equipeId: null }
+          : {}),
       },
       select: publicUserSelect,
     });
@@ -969,6 +981,7 @@ export class UsersService {
     await keep(tx.captacao, 'responsavelId');
     await clear(tx.captacaoHistorico, 'autorId');
     await keep(tx.vendaUsado, 'responsavelId');
+    await tx.vendaUsadoParticipante.deleteMany({ where: { userId } });
     await clear(tx.vendaUsado, 'posVendaRecusadoPorId');
     await clear(tx.vendaUsadoHistorico, 'autorId');
     await keep(tx.vendaUsadoVisita, 'responsavelId');

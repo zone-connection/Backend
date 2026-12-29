@@ -21,6 +21,8 @@ import {
 import { MAX_PARCELAS_COMISSAO } from '../comissao-parcelas.util';
 import { ParcelaComissaoDto } from './parcelas-comissao.dto';
 import { PremiacaoComissaoDto } from './premiacao-comissao.dto';
+import { FatiaComissaoDto } from './fatia-comissao.dto';
+import { ParticipanteVendaDto } from '../../documentacao/dto/participante-venda.dto';
 
 function toOptionalInt({ value }: { value: unknown }) {
   if (value === undefined || value === null || value === '') return undefined;
@@ -146,4 +148,16 @@ export class UpdateComissaoDto extends PremiacaoComissaoDto {
   @ValidateNested({ each: true })
   @Type(() => ParcelaComissaoDto)
   parcelas?: ParcelaComissaoDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => FatiaComissaoDto)
+  fatias?: FatiaComissaoDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ParticipanteVendaDto)
+  participantes?: ParticipanteVendaDto[];
 }

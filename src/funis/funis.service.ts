@@ -70,6 +70,7 @@ const funilSelect = {
   atrasoLiberacaoDestino: true,
   atrasoLiberacaoValor: true,
   atrasoLiberacaoUnidade: true,
+  atrasoLiberacaoVoltaGerente: true,
   distribuicaoAutoAtiva: true,
   createdAt: true,
   updatedAt: true,
@@ -181,7 +182,8 @@ export class FunisService {
       dto.atrasoLiberacaoAtiva !== undefined ||
       dto.atrasoLiberacaoDestino !== undefined ||
       dto.atrasoLiberacaoValor !== undefined ||
-      dto.atrasoLiberacaoUnidade !== undefined;
+      dto.atrasoLiberacaoUnidade !== undefined ||
+      dto.atrasoLiberacaoVoltaGerente !== undefined;
     const automacaoTouched = atrasoFieldsTouched || dto.notificarAtraso !== undefined;
     if (automacaoTouched && requester.role !== Role.admin && requester.role !== Role.super_admin) {
       const tenant = await this.prisma.tenant.findUnique({
@@ -202,7 +204,8 @@ export class FunisService {
           key !== 'atrasoLiberacaoAtiva' &&
           key !== 'atrasoLiberacaoDestino' &&
           key !== 'atrasoLiberacaoValor' &&
-          key !== 'atrasoLiberacaoUnidade',
+          key !== 'atrasoLiberacaoUnidade' &&
+          key !== 'atrasoLiberacaoVoltaGerente',
       );
       if (extra.length > 0) {
         throw new ForbiddenException(
@@ -226,6 +229,9 @@ export class FunisService {
     }
     if (dto.atrasoLiberacaoUnidade !== undefined) {
       data.atrasoLiberacaoUnidade = dto.atrasoLiberacaoUnidade;
+    }
+    if (dto.atrasoLiberacaoVoltaGerente !== undefined) {
+      data.atrasoLiberacaoVoltaGerente = dto.atrasoLiberacaoVoltaGerente;
     }
 
     if (dto.distribuicaoAutoAtiva !== undefined) {

@@ -16,6 +16,7 @@ import {
   documentacaoVendaNoPeriodoWhere,
   documentacaoVinculadaAoCorretorWhere,
 } from "../common/utils/documentacao-status";
+import { vgvCreditadoParaUsuarios } from "../documentacao/venda-participacao.util";
 import { isCorretorLike } from "../common/utils/roles";
 import { TeamScopeService } from "../equipes/team-scope.service";
 import { QueryConstrutorasDto } from "./dto/query-construtoras.dto";
@@ -725,9 +726,12 @@ export class ConstrutorasService {
       select: {
         vgv: true,
         status2: true,
+        corretorId: true,
+        gerenteId: true,
         construtoraId: true,
         empreendimento: { select: { construtoraId: true } },
-        lead: { select: { construtoraId: true } },
+        lead: { select: { construtoraId: true, corretorId: true } },
+        participantes: { select: { userId: true, percentualVgv: true } },
       },
     });
     for (const row of rows) {
@@ -736,7 +740,19 @@ export class ConstrutorasService {
       if (!construtoraId || !idSet.has(construtoraId)) continue;
       const current = totais.get(construtoraId) ?? { vendas: 0, vgv: 0 };
       current.vendas += 1;
-      current.vgv += row.vgv ?? 0;
+      current.vgv += vgvCreditadoParaUsuarios(
+        {
+          vgv: row.vgv,
+          corretorId: row.corretorId,
+          gerenteId: row.gerenteId,
+          leadCorretorId: row.lead?.corretorId,
+          participantes: row.participantes.map((item) => ({
+            userId: item.userId,
+            percentualVgv: Number(item.percentualVgv),
+          })),
+        },
+        corretorIds ?? null,
+      );
       totais.set(construtoraId, current);
     }
     return totais;

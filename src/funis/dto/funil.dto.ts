@@ -146,6 +146,10 @@ export class UpdateFunilDto {
 
   @IsOptional()
   @IsBoolean()
+  atrasoLiberacaoVoltaGerente?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   distribuicaoAutoAtiva?: boolean;
 }
 

@@ -17,10 +17,14 @@ export function isPlatformAdmin(user: AuthenticatedUser): boolean {
   return String(user.role) === Role.super_admin;
 }
 
-/** Admin da imobiliária ou super_admin da plataforma (leads perdidos do próprio tenant). */
+/** Admin, super_admin, ou gerente com a preferência de leads perdidos ligada. */
 export function canViewLostLeads(user: AuthenticatedUser): boolean {
   const role = String(user.role);
-  return role === Role.admin || role === Role.super_admin;
+  if (role === Role.admin || role === Role.super_admin) return true;
+  return (
+    role === Role.gerente &&
+    user.tenantModules?.gerenteVerLeadsPerdidos === true
+  );
 }
 
 /** Exige tenantId no JWT (usuários de imobiliária). Super admin usa o tenant da plataforma. */

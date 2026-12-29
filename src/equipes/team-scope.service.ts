@@ -96,7 +96,13 @@ export class TeamScopeService {
             equipeId: equipe.id,
             corretorId: null as null,
           })),
-          { origemAtrasoLiberacao: AtrasoLiberacaoDestino.retrabalho },
+          {
+            origemAtrasoLiberacao: AtrasoLiberacaoDestino.retrabalho,
+            OR: [
+              { equipeId: null },
+              { equipeId: { in: equipes.map((equipe) => equipe.id) } },
+            ],
+          },
           ...(includeAdminPool
             ? [{ equipeId: null as null, corretorId: null as null }]
             : []),
@@ -119,11 +125,23 @@ export class TeamScopeService {
   ): Promise<boolean> {
     requireTenantId(requester);
     if (origemAtrasoLiberacao === AtrasoLiberacaoDestino.retrabalho) {
-      return (
+      if (
         requester.role === Role.admin ||
-        requester.role === Role.super_admin ||
-        requester.role === Role.gerente
-      );
+        requester.role === Role.super_admin
+      ) {
+        return true;
+      }
+      if (requester.role !== Role.gerente) return false;
+      if (!equipeId) return true;
+      const equipe = await this.prisma.equipe.findFirst({
+        where: {
+          id: equipeId,
+          gerenteId: requester.id,
+          tenantId: requireTenantId(requester),
+        },
+        select: { id: true },
+      });
+      return Boolean(equipe);
     }
     if (!corretorId) {
       if (

@@ -54,6 +54,7 @@ function destinoFunil(etapas: ReturnType<typeof etapa>[]) {
     atrasoLiberacaoDestino: 'retrabalho',
     atrasoLiberacaoValor: 24,
     atrasoLiberacaoUnidade: 'horas',
+    atrasoLiberacaoVoltaGerente: false,
     distribuicaoAutoAtiva: false,
     createdAt: new Date(),
     updatedAt: new Date(),

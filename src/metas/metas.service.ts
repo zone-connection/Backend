@@ -21,6 +21,7 @@ import {
   documentacaoVinculadaAoCorretorWhere,
   status2Group,
 } from '../common/utils/documentacao-status';
+import { vgvCreditadoParaUsuarios } from '../documentacao/venda-participacao.util';
 import { requireTenantId, isPlatformAdmin } from '../common/utils/tenant';
 import { isCorretorLike } from '../common/utils/roles';
 import { requesterHasModuleVerb } from '../common/utils/user-permissions';
@@ -839,11 +840,35 @@ export class MetasService {
             }),
           ],
         },
-        select: { status2: true, vgv: true },
+        select: {
+          status2: true,
+          vgv: true,
+          corretorId: true,
+          gerenteId: true,
+          lead: { select: { corretorId: true } },
+          participantes: { select: { userId: true, percentualVgv: true } },
+        },
       });
       atual = docsVgv
         .filter((row) => status2Group(row.status2) === 'vendido')
-        .reduce((total, row) => total + (row.vgv ?? 0), 0);
+        .reduce(
+          (total, row) =>
+            total +
+            vgvCreditadoParaUsuarios(
+              {
+                vgv: row.vgv,
+                corretorId: row.corretorId,
+                gerenteId: row.gerenteId,
+                leadCorretorId: row.lead?.corretorId,
+                participantes: row.participantes.map((item) => ({
+                  userId: item.userId,
+                  percentualVgv: Number(item.percentualVgv),
+                })),
+              },
+              corretorIds,
+            ),
+          0,
+        );
     }
 
     return {

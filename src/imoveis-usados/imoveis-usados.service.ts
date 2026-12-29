@@ -52,6 +52,11 @@ import {
   VENDA_STATUS_LABEL,
 } from './venda-usado.matching';
 import {
+  principaisDaParticipacao,
+  validarParticipantesVenda,
+  type ParticipanteVendaInput,
+} from '../documentacao/venda-participacao.util';
+import {
   computeOperacaoMonitoramento,
   followUpTiming,
   stageChangeTiming,
@@ -74,6 +79,15 @@ const vendaInclude = {
     },
   },
   responsavel: { select: { id: true, name: true, email: true } },
+  participantes: {
+    select: {
+      userId: true,
+      papel: true,
+      percentualVgv: true,
+      principal: true,
+      user: { select: { id: true, name: true } },
+    },
+  },
   funil: {
     select: {
       id: true,
@@ -340,7 +354,12 @@ export class ImoveisUsadosService {
     const tenantId = requireTenantId(user);
     const where: Prisma.VendaUsadoWhereInput = { tenantId };
     if (query.status) where.status = query.status;
-    if (query.responsavelId) where.responsavelId = query.responsavelId;
+    if (query.responsavelId) {
+      where.OR = [
+        { responsavelId: query.responsavelId },
+        { participantes: { some: { userId: query.responsavelId } } },
+      ];
+    }
     const imovel: Prisma.ImovelWhereInput = {};
     if (query.tipo) imovel.tipo = query.tipo;
     if (query.cidade) {
@@ -589,6 +608,14 @@ export class ImoveisUsadosService {
     if (dto.responsavelId) {
       await this.requireResponsavel(dto.responsavelId, tenantId);
     }
+    if (dto.participantes) {
+      const statusFinal = dto.status ?? current.status;
+      if (statusFinal !== VendaUsadoStatus.vendido) {
+        throw new BadRequestException(
+          'Os participantes só podem ser alterados depois que a venda de usado estiver concluída.',
+        );
+      }
+    }
     let nextEtapaId = current.funilEtapaId;
     let nextEtapaLabel = current.funilEtapa.label;
     if (dto.funilEtapaId && dto.funilEtapaId !== current.funilEtapaId) {
@@ -699,7 +726,54 @@ export class ImoveisUsadosService {
         });
       }
     });
+    if (dto.participantes) {
+      await this.salvarParticipantes(id, tenantId, dto.participantes);
+      return this.get(id, user);
+    }
     return this.get(id, user);
+  }
+
+  private async salvarParticipantes(
+    vendaUsadoId: string,
+    tenantId: string,
+    participantes: ParticipanteVendaInput[],
+  ) {
+    const erro = validarParticipantesVenda(participantes);
+    if (erro) throw new BadRequestException(erro);
+    const ids = participantes.map((item) => item.userId);
+    const users = await this.prisma.user.findMany({
+      where: { tenantId, id: { in: ids }, status: UserStatus.ativo },
+      select: { id: true },
+    });
+    if (users.length !== ids.length) {
+      throw new BadRequestException('Participante inválido ou inativo.');
+    }
+    const principais = principaisDaParticipacao(participantes);
+    await this.prisma.$transaction([
+      this.prisma.vendaUsadoParticipante.deleteMany({
+        where: { vendaUsadoId },
+      }),
+      this.prisma.vendaUsadoParticipante.createMany({
+        data: participantes.map((item) => ({
+          tenantId,
+          vendaUsadoId,
+          userId: item.userId,
+          papel: item.papel,
+          percentualVgv: item.percentualVgv,
+          principal:
+            (item.papel === 'corretor' && item.userId === principais.corretorId) ||
+            (item.papel === 'gerente' && item.userId === principais.gerenteId),
+        })),
+      }),
+      ...(principais.corretorId
+        ? [
+            this.prisma.vendaUsado.update({
+              where: { id: vendaUsadoId },
+              data: { responsavelId: principais.corretorId },
+            }),
+          ]
+        : []),
+    ]);
   }
 
   listInteressados(user: AuthenticatedUser) {
@@ -1034,6 +1108,7 @@ export class ImoveisUsadosService {
       areaConstruida: unknown;
     };
     vinculos?: Array<{ interessado: Record<string, unknown> & { precoMin: unknown; precoMax: unknown; areaMin: unknown } }>;
+    participantes?: Array<{ percentualVgv: unknown; [key: string]: unknown }>;
     [key: string]: unknown;
   }) {
     const funil = item.funil as
@@ -1053,6 +1128,10 @@ export class ImoveisUsadosService {
     return {
       ...item,
       precoVenda: toMoneyNumber(item.precoVenda as never),
+      participantes: item.participantes?.map((participante) => ({
+        ...participante,
+        percentualVgv: toMoneyNumber(participante.percentualVgv as never),
+      })),
       imovel: this.exposeImovel(item.imovel),
       vinculos: item.vinculos?.map((v) => ({
         ...v,

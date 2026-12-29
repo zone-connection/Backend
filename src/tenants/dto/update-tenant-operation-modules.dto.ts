@@ -38,6 +38,11 @@ export class UpdateTenantOperationModulesDto {
   @IsBoolean()
   gerenteVerLeadsGerais?: boolean;
 
+  /** Gerentes têm acesso total aos leads perdidos. */
+  @IsOptional()
+  @IsBoolean()
+  gerenteVerLeadsPerdidos?: boolean;
+
   /** Usuários abaixo de gerente podem enviar no inbox WhatsApp. */
   @IsOptional()
   @IsBoolean()

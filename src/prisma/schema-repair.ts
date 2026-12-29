@@ -266,6 +266,7 @@ const OPERACAO_STATEMENTS = [
       ADD COLUMN IF NOT EXISTS "prazoAdiado" BOOLEAN NOT NULL DEFAULT false
   `,
   `CREATE UNIQUE INDEX IF NOT EXISTS "leads_convertedTenantId_key" ON "leads"("convertedTenantId")`,
+  `ALTER TABLE "funis" ADD COLUMN IF NOT EXISTS "atrasoLiberacaoVoltaGerente" BOOLEAN NOT NULL DEFAULT false`,
   `
     DO $$ BEGIN
       ALTER TABLE "leads"
@@ -429,6 +430,14 @@ export async function ensureRuntimeSchema(prisma: PrismaService) {
   } catch (err) {
     logger.error(
       "Não foi possível alinhar a comissão sem previsão.",
+      err instanceof Error ? err.stack : err,
+    );
+  }
+  try {
+    await ensureRateioVendaSchema(prisma);
+  } catch (err) {
+    logger.error(
+      "Não foi possível alinhar o rateio da venda.",
       err instanceof Error ? err.stack : err,
     );
   }
@@ -972,6 +981,77 @@ export async function ensureComissaoSemPrevisaoSchema(prisma: PrismaService) {
   await prisma.$executeRawUnsafe(`
     ALTER TABLE "financeiro_comissoes"
       ALTER COLUMN "dataPrevistaRecebimento" DROP NOT NULL
+  `);
+}
+
+export async function ensureRateioVendaSchema(prisma: PrismaService) {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "documentacao_participantes" (
+      "id" TEXT NOT NULL,
+      "documentacaoId" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "papel" TEXT NOT NULL,
+      "percentualVgv" DECIMAL(7, 4) NOT NULL,
+      "principal" BOOLEAN NOT NULL DEFAULT false,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "documentacao_participantes_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "documentacao_participantes_documentacaoId_userId_key"
+      ON "documentacao_participantes"("documentacaoId", "userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "documentacao_participantes_userId_idx"
+      ON "documentacao_participantes"("userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "financeiro_comissao_fatias" (
+      "id" TEXT NOT NULL,
+      "comissaoId" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "papel" TEXT NOT NULL,
+      "percentual" DECIMAL(7, 4) NOT NULL,
+      "valor" DECIMAL(18, 2) NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "financeiro_comissao_fatias_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "financeiro_comissao_fatias_comissaoId_userId_key"
+      ON "financeiro_comissao_fatias"("comissaoId", "userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "financeiro_comissao_fatias_userId_idx"
+      ON "financeiro_comissao_fatias"("userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "venda_usado_participantes" (
+      "id" TEXT NOT NULL,
+      "tenantId" TEXT NOT NULL,
+      "vendaUsadoId" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "papel" TEXT NOT NULL,
+      "percentualVgv" DECIMAL(7, 4) NOT NULL,
+      "principal" BOOLEAN NOT NULL DEFAULT false,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "venda_usado_participantes_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "venda_usado_participantes_vendaUsadoId_userId_key"
+      ON "venda_usado_participantes"("vendaUsadoId", "userId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "venda_usado_participantes_tenantId_idx"
+      ON "venda_usado_participantes"("tenantId")
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "venda_usado_participantes_userId_idx"
+      ON "venda_usado_participantes"("userId")
   `);
 }
 

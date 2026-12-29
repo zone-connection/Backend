@@ -1,6 +1,7 @@
 import { CaptacaoImovelTipo, InteresseUsadoStatus, VendaUsadoStatus } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
+  IsArray,
   IsEnum,
   IsNumber,
   IsOptional,
@@ -9,7 +10,9 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+import { ParticipanteVendaDto } from '../../documentacao/dto/participante-venda.dto';
 
 export class CreateVendaUsadoDto {
   @IsUUID()
@@ -57,6 +60,12 @@ export class UpdateVendaUsadoDto {
   @IsString()
   @MaxLength(2000)
   observacoes?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ParticipanteVendaDto)
+  participantes?: ParticipanteVendaDto[];
 }
 
 export class QueryVendasUsadoDto {

@@ -1638,6 +1638,7 @@ $purge$;
       hideClientesNav: modules.hideClientesNav === true,
       adminVerClientesCorretor: modules.adminVerClientesCorretor === true,
       gerenteVerLeadsGerais: modules.gerenteVerLeadsGerais === true,
+      gerenteVerLeadsPerdidos: modules.gerenteVerLeadsPerdidos === true,
       whatsappStaffCanSend: modules.whatsappStaffCanSend === true,
       corretoresCriamPropostas: modules.corretoresCriamPropostas === true,
       muralChaves: modules.muralChaves === true,
@@ -1685,6 +1686,9 @@ $purge$;
     if (typeof dto.gerenteVerLeadsGerais === 'boolean') {
       merged.gerenteVerLeadsGerais = dto.gerenteVerLeadsGerais;
     }
+    if (typeof dto.gerenteVerLeadsPerdidos === 'boolean') {
+      merged.gerenteVerLeadsPerdidos = dto.gerenteVerLeadsPerdidos;
+    }
     if (typeof dto.whatsappStaffCanSend === 'boolean') {
       merged.whatsappStaffCanSend = dto.whatsappStaffCanSend;
     }
@@ -1723,6 +1727,7 @@ $purge$;
       hideClientesNav: modules.hideClientesNav === true,
       adminVerClientesCorretor: modules.adminVerClientesCorretor === true,
       gerenteVerLeadsGerais: modules.gerenteVerLeadsGerais === true,
+      gerenteVerLeadsPerdidos: modules.gerenteVerLeadsPerdidos === true,
       whatsappStaffCanSend: modules.whatsappStaffCanSend === true,
       corretoresCriamPropostas: modules.corretoresCriamPropostas === true,
       muralChaves: modules.muralChaves === true,

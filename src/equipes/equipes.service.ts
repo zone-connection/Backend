@@ -25,6 +25,7 @@ const equipeSelect = {
     select: { id: true, name: true, email: true, role: true, status: true },
   },
   membros: {
+    where: { status: UserStatus.ativo },
     select: {
       id: true,
       name: true,
@@ -221,7 +222,7 @@ export class EquipesService {
 
     const membroIds =
       dto.membroIds !== undefined
-        ? [...new Set(dto.membroIds)]
+        ? await this.membrosAtivosParaSalvar(tenantId, dto.membroIds, id)
         : undefined;
     if (membroIds) {
       await this.ensureCorretoresEligible(tenantId, membroIds, id);
@@ -316,6 +317,32 @@ export class EquipesService {
     ) {
       throw new ConflictException('Este gerente já lidera outra equipe.');
     }
+  }
+
+  /**
+   * Inativo que já estava na equipe sai da lista.
+   * Assim um corretor desligado não impede a entrada de outro.
+   */
+  private async membrosAtivosParaSalvar(
+    tenantId: string,
+    membroIds: string[],
+    equipeId: string,
+  ) {
+    const ids = [...new Set(membroIds)];
+    if (ids.length === 0) return ids;
+
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: ids }, tenantId },
+      select: { id: true, status: true, equipeId: true },
+    });
+    const byId = new Map(users.map((user) => [user.id, user]));
+
+    return ids.filter((id) => {
+      const user = byId.get(id);
+      if (!user) return true;
+      if (user.status === UserStatus.ativo) return true;
+      return user.equipeId !== equipeId;
+    });
   }
 
   private async ensureCorretoresEligible(

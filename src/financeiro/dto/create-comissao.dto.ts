@@ -20,6 +20,8 @@ import { Type } from 'class-transformer';
 import { MAX_PARCELAS_COMISSAO } from '../comissao-parcelas.util';
 import { ParcelaComissaoDto } from './parcelas-comissao.dto';
 import { PremiacaoComissaoDto } from './premiacao-comissao.dto';
+import { FatiaComissaoDto } from './fatia-comissao.dto';
+import { ParticipanteVendaDto } from '../../documentacao/dto/participante-venda.dto';
 
 export class CreateComissaoDto extends PremiacaoComissaoDto {
   @IsUUID()
@@ -103,4 +105,16 @@ export class CreateComissaoDto extends PremiacaoComissaoDto {
   @ValidateNested({ each: true })
   @Type(() => ParcelaComissaoDto)
   parcelas?: ParcelaComissaoDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => FatiaComissaoDto)
+  fatias?: FatiaComissaoDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ParticipanteVendaDto)
+  participantes?: ParticipanteVendaDto[];
 }

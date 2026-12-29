@@ -41,6 +41,11 @@ import { UpdateDocumentacaoDto } from './dto/update-documentacao.dto';
 import { QueryDocumentacaoDto } from './dto/query-documentacao.dto';
 import { RegistrarVendaFunilDto } from './dto/registrar-venda-funil.dto';
 import { ImportVendasDto } from './dto/import-vendas.dto';
+import {
+  principaisDaParticipacao,
+  validarParticipantesVenda,
+  type ParticipanteVendaInput,
+} from './venda-participacao.util';
 
 const userMini = {
   select: { id: true, name: true, cor: true, role: true },
@@ -116,6 +121,22 @@ const docSelect = {
       origem: true,
       corretorId: true,
       corretor: userMini,
+    },
+  },
+  participantes: {
+    select: {
+      userId: true,
+      papel: true,
+      percentualVgv: true,
+      principal: true,
+      user: {
+        select: {
+          id: true,
+          name: true,
+          equipeId: true,
+          equipe: { select: { id: true, name: true, gerenteId: true } },
+        },
+      },
     },
   },
 } as const;
@@ -456,6 +477,9 @@ export class DocumentacaoService {
     });
     if (created.leadId) {
       await this.syncLeadDocumentacaoTags(created.leadId, tenantId);
+    }
+    if (dto.participantes?.length) {
+      return this.salvarParticipantes(created.id, tenantId, dto.participantes);
     }
     return created;
   }
@@ -904,6 +928,9 @@ export class DocumentacaoService {
     for (const leadId of tagLeadIds) {
       await this.syncLeadDocumentacaoTags(leadId, tenantId);
     }
+    if (dto.participantes) {
+      return this.salvarParticipantes(updated.id, tenantId, dto.participantes);
+    }
     return updated;
   }
 
@@ -988,6 +1015,7 @@ export class DocumentacaoService {
           OR: [
             { gerenteId: requester.id },
             documentacaoVinculadaAoCorretorWhere(teamActorIds),
+            { participantes: { some: { userId: requester.id } } },
           ],
         };
       }
@@ -1301,7 +1329,55 @@ export class DocumentacaoService {
       },
     });
     await this.syncLeadDocumentacaoTags(lead.id, tenantId);
+    if (dto.participantes?.length) {
+      return this.salvarParticipantes(saved.id, tenantId, dto.participantes);
+    }
     return saved;
+  }
+
+  async salvarParticipantes(
+    documentacaoId: string,
+    tenantId: string,
+    participantes: ParticipanteVendaInput[],
+  ) {
+    const erro = validarParticipantesVenda(participantes);
+    if (erro) throw new BadRequestException(erro);
+    const ids = participantes.map((item) => item.userId);
+    const users = await this.prisma.user.findMany({
+      where: { tenantId, id: { in: ids }, status: UserStatus.ativo },
+      select: { id: true },
+    });
+    if (users.length !== ids.length) {
+      throw new BadRequestException('Participante inválido ou inativo.');
+    }
+    const principais = principaisDaParticipacao(participantes);
+    await this.prisma.$transaction([
+      this.prisma.documentacaoParticipante.deleteMany({
+        where: { documentacaoId },
+      }),
+      this.prisma.documentacaoParticipante.createMany({
+        data: participantes.map((item) => ({
+          documentacaoId,
+          userId: item.userId,
+          papel: item.papel,
+          percentualVgv: item.percentualVgv,
+          principal:
+            (item.papel === 'corretor' && item.userId === principais.corretorId) ||
+            (item.papel === 'gerente' && item.userId === principais.gerenteId),
+        })),
+      }),
+      this.prisma.documentacao.update({
+        where: { id: documentacaoId },
+        data: {
+          corretorId: principais.corretorId,
+          gerenteId: principais.gerenteId,
+        },
+      }),
+    ]);
+    return this.prisma.documentacao.findFirstOrThrow({
+      where: { id: documentacaoId, tenantId },
+      select: docSelect,
+    });
   }
 
   private canDeleteDocumentacao(requester: AuthenticatedUser): boolean {

@@ -1,5 +1,6 @@
 import { Transform } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsDateString,
   IsIn,
@@ -13,7 +14,10 @@ import {
   Min,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ParticipanteVendaDto } from './participante-venda.dto';
 
 /** Campos Int em reais: aceita decimal (centavos) e arredonda. */
 function toOptionalInt({ value }: { value: unknown }) {
@@ -160,4 +164,10 @@ export class UpdateDocumentacaoDto {
   @ValidateIf((_, v) => v !== null && v !== undefined && v !== '')
   @IsDateString({}, { message: 'Data de cadastro inválida.' })
   createdAt?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ParticipanteVendaDto)
+  participantes?: ParticipanteVendaDto[];
 }
