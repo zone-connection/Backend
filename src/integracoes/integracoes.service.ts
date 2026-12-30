@@ -10,6 +10,7 @@ import { timingSafeEqual } from 'crypto';
 import { FunisService } from '../funis/funis.service';
 import { LeadMonitoramentoService } from '../leads/monitoramento/lead-monitoramento.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { findLeadsByPhoneDigits } from '../common/utils/lead-phone-lookup';
 
 const RESULTADOS = [
   'sem_contato',
@@ -212,11 +213,16 @@ export class IntegracoesService {
       );
     }
 
-    const existente = await this.prisma.lead.findFirst({
-      where: { tenantId, telefone, perdidoAt: null },
-      select: { id: true },
-    });
-    if (existente) return { leadId: existente.id, criado: false };
+    const existentes = await findLeadsByPhoneDigits<{ id: string; telefone: string }>(
+      this.prisma,
+      {
+        tenantId,
+        phone: telefone,
+        where: { perdidoAt: null },
+        select: { id: true, telefone: true },
+      },
+    );
+    if (existentes[0]) return { leadId: existentes[0].id, criado: false };
 
     const placement = await this.funis.comercialPlacement(tenantId);
     const funilId = body.funilId?.trim() || placement.funilId;
@@ -357,11 +363,16 @@ export class IntegracoesService {
     if (leadId) {
       await this.exigirLead(tenantId, leadId);
     } else if (telefone) {
-      const found = await this.prisma.lead.findFirst({
-        where: { tenantId, telefone, perdidoAt: null },
-        select: { id: true },
-      });
-      leadId = found?.id ?? '';
+      const found = await findLeadsByPhoneDigits<{ id: string; telefone: string }>(
+        this.prisma,
+        {
+          tenantId,
+          phone: telefone,
+          where: { perdidoAt: null },
+          select: { id: true, telefone: true },
+        },
+      );
+      leadId = found[0]?.id ?? '';
     }
 
     if (leadId && body.etapaSlug) {

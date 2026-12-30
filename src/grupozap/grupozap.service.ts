@@ -14,6 +14,7 @@ import { LeadFilaService } from '../leads/lead-fila.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUser } from '../common/types/authenticated-user';
 import { requireTenantId } from '../common/utils/tenant';
+import { findLeadsByPhoneDigits } from '../common/utils/lead-phone-lookup';
 import {
   DISPLAY_ADDRESS_VALUES,
   type DisplayAddress,
@@ -267,27 +268,36 @@ export class GrupoZapService {
       );
     }
 
-    const archived = await this.prisma.lead.findFirst({
-      where: {
+    const ativos = await findLeadsByPhoneDigits<{ id: string; telefone: string }>(
+      this.prisma,
+      {
         tenantId,
-        telefone: lead.phone,
-        perdidoAt: { not: null },
+        phone: lead.phone,
+        where: { perdidoAt: null },
+        select: { id: true, telefone: true },
       },
-      select: { id: true },
-      orderBy: { perdidoAt: 'desc' },
-    });
+    );
+    if (ativos[0]) {
+      await this.registrarEntrega(lead.originLeadId, tenantId, body);
+      this.logger.log(
+        `Lead já cadastrado crmLeadId=${ativos[0].id} originLeadId=${lead.originLeadId} tenantId=${tenantId}`,
+      );
+      return { ok: true, duplicate: true, leadId: ativos[0].id };
+    }
+
+    const perdidos = await findLeadsByPhoneDigits<{ id: string; telefone: string }>(
+      this.prisma,
+      {
+        tenantId,
+        phone: lead.phone,
+        where: { perdidoAt: { not: null } },
+        select: { id: true, telefone: true },
+        orderBy: { perdidoAt: 'desc' },
+      },
+    );
+    const archived = perdidos[0];
     if (archived) {
-      await this.prisma.grupoZapWebhookDelivery
-        .create({
-          data: {
-            originLeadId: lead.originLeadId,
-            tenantId,
-            payload: (asRecord(body) ?? {}) as Prisma.InputJsonValue,
-          },
-        })
-        .catch((error) => {
-          if (!isUniqueViolation(error)) throw error;
-        });
+      await this.registrarEntrega(lead.originLeadId, tenantId, body);
       this.logger.log(
         `Lead perdido não reaberto crmLeadId=${archived.id} originLeadId=${lead.originLeadId} tenantId=${tenantId}`,
       );
@@ -434,6 +444,24 @@ export class GrupoZapService {
     }
 
     return null;
+  }
+
+  private async registrarEntrega(
+    originLeadId: string,
+    tenantId: string,
+    body: unknown,
+  ) {
+    await this.prisma.grupoZapWebhookDelivery
+      .create({
+        data: {
+          originLeadId,
+          tenantId,
+          payload: (asRecord(body) ?? {}) as Prisma.InputJsonValue,
+        },
+      })
+      .catch((error) => {
+        if (!isUniqueViolation(error)) throw error;
+      });
   }
 
   private async persistLead(

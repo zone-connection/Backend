@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { DistribuirLeadsFriosDto, EnviarLeadsFriosDto, ImportLeadsFriosDto, LeadFrioIdsDto, QueryLeadsFriosDto } from './dto/leads-frios.dto';
 import { registrarAtribuicoes } from './lead-atribuicao-historico';
 import { leadSelect } from './lead-select';
+import { formatNationalPhone, sameLeadPhone } from '../common/utils/phone';
 
 const frioSelect = {
   ...leadSelect,
@@ -106,11 +107,19 @@ export class LeadsFriosService {
     const porNome = new Map(
       empreendimentos.map((item) => [item.nome.trim().toLowerCase(), item.id]),
     );
+    const existentes = await this.prisma.lead.findMany({
+      where: { tenantId, perdidoAt: null },
+      select: { telefone: true },
+    });
+    const telefonesVistos = existentes.map((item) => item.telefone);
     let created = 0;
     for (const [index, row] of dto.rows.entries()) {
-      const telefone = row.telefone.trim();
-      const digits = telefone.replace(/\D/g, '');
+      const bruto = row.telefone.trim();
+      const digits = bruto.replace(/\D/g, '');
       if (digits.length < 8) continue;
+      if (telefonesVistos.some((atual) => sameLeadPhone(atual, bruto))) continue;
+      const telefone = formatNationalPhone(bruto) ?? bruto;
+      telefonesVistos.push(telefone);
       const nomeEmpreendimento = row.empreendimento?.trim() ?? '';
       let empreendimentoId: string | null = null;
       if (nomeEmpreendimento) {

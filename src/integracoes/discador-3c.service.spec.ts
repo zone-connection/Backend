@@ -39,6 +39,7 @@ function memoria() {
     lead: {
       findFirst: async ({ where }: { where: { telefone?: string; id?: string } }) =>
         leads.find((lead) => (where.id ? lead.id === where.id : lead.telefone === where.telefone)) ?? null,
+      findMany: async () => leads,
     },
     integracaoChamada: {
       findUnique: async ({ where }: { where: { tenantId_externalId: { externalId: string } } }) =>

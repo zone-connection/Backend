@@ -6,6 +6,7 @@ import { LeadNotifyService } from '../lead-notify/lead-notify.service';
 import { FunisService } from '../funis/funis.service';
 import { LeadFilaService } from '../leads/lead-fila.service';
 import { nationalPhoneDigits, phonesMatch } from '../common/utils/phone';
+import { findLeadsByPhoneDigits } from '../common/utils/lead-phone-lookup';
 import { phonesOwnedByOtherTenants } from './ozap-other-tenant';
 
 type OzapTransaction = Prisma.TransactionClient;
@@ -269,15 +270,20 @@ export class OzapService {
       return { otherTenant: true };
     }
     if (!lead) {
-      lead =
-        (await tx.lead.findFirst({
-          where: { tenantId, telefone: phone, perdidoAt: null },
-        })) ??
-        (await tx.lead.findFirst({
-          where: { tenantId, telefone: phone, perdidoAt: { not: null } },
-          orderBy: { perdidoAt: 'desc' },
-        })) ??
-        undefined;
+      const ativos = await findLeadsByPhoneDigits<NonNullable<typeof lead>>(tx, {
+        tenantId,
+        phone,
+        where: { perdidoAt: null },
+      });
+      const perdidos = ativos.length
+        ? []
+        : await findLeadsByPhoneDigits<NonNullable<typeof lead>>(tx, {
+            tenantId,
+            phone,
+            where: { perdidoAt: { not: null } },
+            orderBy: { perdidoAt: 'desc' },
+          });
+      lead = ativos[0] ?? perdidos[0] ?? undefined;
     }
 
     if (!lead) {

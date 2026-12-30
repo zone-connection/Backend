@@ -23,6 +23,7 @@ import {
   metaFieldKeys,
   type MappedMetaLead,
 } from './meta-lead-fields';
+import { findLeadsByPhoneDigits } from '../common/utils/lead-phone-lookup';
 
 type TenantMetaConn = {
   tenantId: string;
@@ -934,8 +935,20 @@ export class MetaService {
     }
 
     if (mapped.telefone) {
-      const rows = await this.prisma.lead.findMany({
-        where: { tenantId, telefone: mapped.telefone },
+      const rows = await findLeadsByPhoneDigits<{
+        id: string;
+        nome: string;
+        telefone: string;
+        origem: string;
+        cidade: string;
+        corretorId: string | null;
+        perdidoAt: Date | null;
+        tags: string[];
+        createdAt: Date;
+        metaLink: { id: string } | null;
+      }>(this.prisma, {
+        tenantId,
+        phone: mapped.telefone,
         select,
       });
       const escolhido = escolher(rows);

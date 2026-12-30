@@ -374,6 +374,29 @@ describe('MetaService.handleWebhook', () => {
     assert.deepEqual(result, { ok: true, leadIds: ['lead-antigo'] });
   });
 
+  it('telefone da base fria sem máscara não cria outro lead', async () => {
+    const { service, createdLeads } = createService({
+      connection: { tenantId: TENANT_ID, pageAccessToken: 'page-token' },
+      existingLeads: [
+        {
+          id: 'lead-frio',
+          nome: 'Maria',
+          telefone: '11999998888',
+          origem: 'Base fria',
+          cidade: 'Recife',
+          corretorId: null,
+          perdidoAt: null,
+          tags: [],
+          createdAt: new Date('2026-11-01T00:00:00.000Z'),
+          metaLink: null,
+        },
+      ],
+    });
+    const result = await service.handleWebhook(payload());
+    assert.equal(createdLeads.length, 0);
+    assert.deepEqual(result, { ok: true, leadIds: ['lead-frio'] });
+  });
+
   it('reinscrição preenche tipo de renda quando o lead ainda não tem', async () => {
     const leadUpdates: Record<string, unknown>[] = [];
     const { service, createdLeads } = createService({

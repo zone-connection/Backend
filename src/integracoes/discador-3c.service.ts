@@ -16,6 +16,7 @@ import {
   metaTokenKey,
 } from '../meta/meta-token.crypto';
 import { formatarTelefone } from './integracoes.service';
+import { findLeadsByPhoneDigits } from '../common/utils/lead-phone-lookup';
 
 const PAGINAS_POR_RODADA = 5;
 
@@ -224,10 +225,17 @@ export class Discador3cService {
     if (!externalId) return;
     const telefone = formatarTelefone(linha.number ?? '') ?? '';
     const lead = telefone
-      ? await this.prisma.lead.findFirst({
-          where: { tenantId, telefone, perdidoAt: null },
-          select: { id: true },
-        })
+      ? (
+          await findLeadsByPhoneDigits<{ id: string; telefone: string }>(
+            this.prisma,
+            {
+              tenantId,
+              phone: telefone,
+              where: { perdidoAt: null },
+              select: { id: true, telefone: true },
+            },
+          )
+        )[0] ?? null
       : null;
     const transcricao = texto(linha.transcription);
     const resultado = texto(linha.qualification);
