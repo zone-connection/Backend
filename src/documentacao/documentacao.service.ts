@@ -1,8 +1,11 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
+  forwardRef,
 } from '@nestjs/common';
 import {
   CatalogType,
@@ -36,12 +39,14 @@ import {
 import { canImportVendasPlanilha, hasUserModule } from '../common/utils/user-permissions';
 import { prismaTableOrderBy } from '../common/utils/table-sort';
 import { imovelTitulo } from '../captacao/captacao.constants';
+import { FinanceiroService } from '../financeiro/financeiro.service';
 import { CreateDocumentacaoDto } from './dto/create-documentacao.dto';
 import { UpdateDocumentacaoDto } from './dto/update-documentacao.dto';
 import { QueryDocumentacaoDto } from './dto/query-documentacao.dto';
 import { RegistrarVendaFunilDto } from './dto/registrar-venda-funil.dto';
 import { ImportVendasDto } from './dto/import-vendas.dto';
 import {
+  normalizarParticipantesVenda,
   principaisDaParticipacao,
   validarParticipantesVenda,
   type ParticipanteVendaInput,
@@ -193,6 +198,9 @@ export class DocumentacaoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly teamScope: TeamScopeService,
+    @Optional()
+    @Inject(forwardRef(() => FinanceiroService))
+    private readonly financeiro?: FinanceiroService,
   ) {}
 
   async list(query: QueryDocumentacaoDto, requester: AuthenticatedUser) {
@@ -1340,8 +1348,10 @@ export class DocumentacaoService {
     tenantId: string,
     participantes: ParticipanteVendaInput[],
   ) {
-    const erro = validarParticipantesVenda(participantes);
+    const participantesNormalizados = normalizarParticipantesVenda(participantes);
+    const erro = validarParticipantesVenda(participantesNormalizados);
     if (erro) throw new BadRequestException(erro);
+    participantes = participantesNormalizados;
     const ids = participantes.map((item) => item.userId);
     const users = await this.prisma.user.findMany({
       where: { tenantId, id: { in: ids }, status: UserStatus.ativo },
@@ -1374,6 +1384,10 @@ export class DocumentacaoService {
         },
       }),
     ]);
+    await this.financeiro?.sincronizarComissoesDaDocumentacao(
+      documentacaoId,
+      tenantId,
+    );
     return this.prisma.documentacao.findFirstOrThrow({
       where: { id: documentacaoId, tenantId },
       select: docSelect,

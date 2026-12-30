@@ -731,7 +731,7 @@ export class ConstrutorasService {
         construtoraId: true,
         empreendimento: { select: { construtoraId: true } },
         lead: { select: { construtoraId: true, corretorId: true } },
-        participantes: { select: { userId: true, percentualVgv: true } },
+        participantes: { select: { userId: true, papel: true, percentualVgv: true } },
       },
     });
     for (const row of rows) {
@@ -748,6 +748,7 @@ export class ConstrutorasService {
           leadCorretorId: row.lead?.corretorId,
           participantes: row.participantes.map((item) => ({
             userId: item.userId,
+            papel: item.papel,
             percentualVgv: Number(item.percentualVgv),
           })),
         },

@@ -1571,7 +1571,7 @@ export class DashboardService {
         corretorId: true,
         gerenteId: true,
         lead: { select: { corretorId: true } },
-        participantes: { select: { userId: true, percentualVgv: true } },
+        participantes: { select: { userId: true, papel: true, percentualVgv: true } },
       },
     });
     return docs.reduce((total, doc) => {
@@ -1586,6 +1586,7 @@ export class DashboardService {
             leadCorretorId: doc.lead?.corretorId,
             participantes: doc.participantes.map((item) => ({
               userId: item.userId,
+              papel: item.papel,
               percentualVgv: Number(item.percentualVgv),
             })),
           },
@@ -1675,12 +1676,11 @@ export class DashboardService {
                 vgv: doc.vgv,
                 corretorId: doc.corretorId,
                 leadCorretorId: doc.lead?.corretorId,
-                participantes: [
-                  {
-                    userId: participante.userId,
-                    percentualVgv: Number(participante.percentualVgv),
-                  },
-                ],
+                participantes: doc.participantes.map((item) => ({
+                  userId: item.userId,
+                  papel: item.papel,
+                  percentualVgv: Number(item.percentualVgv),
+                })),
               },
               [participante.userId],
             ),
@@ -1799,12 +1799,11 @@ export class DashboardService {
             {
               vgv: doc.vgv,
               corretorId: doc.corretorId,
-              participantes: [
-                {
-                  userId: participante.userId,
-                  percentualVgv: Number(participante.percentualVgv),
-                },
-              ],
+              participantes: doc.participantes.map((item) => ({
+                userId: item.userId,
+                papel: item.papel,
+                percentualVgv: Number(item.percentualVgv),
+              })),
             },
             [participante.userId],
           );

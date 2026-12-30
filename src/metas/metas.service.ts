@@ -846,7 +846,7 @@ export class MetasService {
           corretorId: true,
           gerenteId: true,
           lead: { select: { corretorId: true } },
-          participantes: { select: { userId: true, percentualVgv: true } },
+          participantes: { select: { userId: true, papel: true, percentualVgv: true } },
         },
       });
       atual = docsVgv
@@ -862,6 +862,7 @@ export class MetasService {
                 leadCorretorId: row.lead?.corretorId,
                 participantes: row.participantes.map((item) => ({
                   userId: item.userId,
+                  papel: item.papel,
                   percentualVgv: Number(item.percentualVgv),
                 })),
               },

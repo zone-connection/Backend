@@ -33,6 +33,7 @@ import { calcularEncargosAtraso } from "./titulo-atraso";
 import {
   montarParcelasRecebimento,
   ratearValorPelasParcelas,
+  numeroDaParcelaTitulo,
   rotuloParcelaTitulo,
   statusDaParcelaComissao,
   validarParcelasRecebimento,
@@ -73,6 +74,8 @@ import { randomUUID } from "crypto";
 import {
   papelComissaoBase,
   papelTituloParticipante,
+  normalizarParticipantesVenda,
+  fatiasDaComissaoPelosParticipantes,
   principaisDaParticipacao,
   somarFatiasPorPapel,
   validarFatiasComissao,
@@ -1752,6 +1755,7 @@ export class FinanceiroService {
     ) {
       await this.syncComissoesParaTitulos(tenantId);
     }
+    await this.repararRotulosDasParcelas(tenantId);
     const rows = await this.prisma.financeiroComissao.findMany({
       where,
       orderBy: { dataVenda: "desc" },
@@ -2203,6 +2207,7 @@ export class FinanceiroService {
       );
     }
     await this.syncTitulosDaComissao(saved);
+    await this.sincronizarStatusComissaoPelosTitulos(saved.id, saved.tenantId);
     return this.mapComissao(
       await this.loadComissaoParaMapa(saved.id, saved.tenantId),
       requester,
@@ -5532,18 +5537,45 @@ export class FinanceiroService {
         where: { comissaoId: row.id, tenantId: row.tenantId },
       });
       await tx.financeiroComissaoParcela.createMany({ data });
-      if (data.some((parcela) => parcela.semPrevisao)) {
-        await tx.financeiroComissao.update({
-          where: { id: row.id },
-          data: { dataPrevistaRecebimento: null },
-        });
-      }
+      const primeiraComData = data.find((parcela) => parcela.vencimento);
+      await tx.financeiroComissao.update({
+        where: { id: row.id },
+        data: {
+          dataPrevistaRecebimento: primeiraComData?.vencimento ?? null,
+        },
+      });
     });
 
     return this.prisma.financeiroComissao.findFirstOrThrow({
       where: { id: row.id, tenantId: row.tenantId },
       include: { parcelas: { orderBy: { numero: "asc" } } },
     });
+  }
+
+  private async repararRotulosDasParcelas(tenantId: string) {
+    const rows = await this.prisma.financeiroComissao.findMany({
+      where: {
+        tenantId,
+        status: { not: FinanceiroComissaoStatus.rascunho },
+      },
+      include: {
+        parcelas: { select: { numero: true } },
+        titulos: {
+          select: { tipo: true, parcela: true },
+        },
+      },
+    });
+    for (const row of rows) {
+      const total = Math.max(1, row.parcelas.length);
+      const precisa = row.titulos.some((titulo) => {
+        if (titulo.tipo !== FinanceiroTituloTipo.receber) return false;
+        const parcela = titulo.parcela ?? "";
+        if (total <= 1) return parcela !== "";
+        const partes = parcela.split("/");
+        return partes.length !== 2 || partes[1] !== String(total);
+      });
+      if (precisa) await this.syncTitulosDaComissao(row);
+    }
   }
 
   private async syncComissoesParaTitulos(tenantId: string) {
@@ -5560,9 +5592,13 @@ export class FinanceiroService {
       const papeis = new Set(
         row.titulos.map((titulo) => titulo.comissaoPapel ?? ""),
       );
+      const temPapel = (base: string) =>
+        [...papeis].some(
+          (papel) => papel === base || papel.startsWith(`${base}:`),
+        );
       const faltaPagamento =
-        (Number(row.valorCorretor) >= 0.01 && !papeis.has("corretor")) ||
-        (Number(row.valorGerente) >= 0.01 && !papeis.has("gerente")) ||
+        (Number(row.valorCorretor) >= 0.01 && !temPapel("corretor")) ||
+        (Number(row.valorGerente) >= 0.01 && !temPapel("gerente")) ||
         (Number(row.valorIss) >= 0.01 && !papeis.has("iss")) ||
         (Number(row.valorTributos) >= 0.01 && !papeis.has("tributos"));
       if (
@@ -5707,17 +5743,46 @@ export class FinanceiroService {
     }
     const grupoDaPeca = (peca: { papel: string; parcela: string }) =>
       peca.parcela ? (grupoPorPapel.get(peca.papel) ?? null) : null;
-    const keep = new Set(pecas.map((p) => chavePeca(p.papel, p.parcela)));
     const existing = await this.prisma.financeiroTitulo.findMany({
       where: { tenantId: row.tenantId, comissaoId: row.id },
       include: { movimento: true },
     });
+    const claimed = new Set<string>();
+    const tituloDaPeca = (peca: {
+      papel: string;
+      parcela: string;
+      tipo: FinanceiroTituloTipo;
+    }) => {
+      const candidatos = existing.filter(
+        (titulo) =>
+          !claimed.has(titulo.id) &&
+          titulo.comissaoPapel === peca.papel &&
+          titulo.tipo === peca.tipo,
+      );
+      const exact = candidatos.find(
+        (titulo) => (titulo.parcela ?? "") === peca.parcela,
+      );
+      const mesmoNumero = candidatos.find(
+        (titulo) =>
+          titulo.id !== exact?.id &&
+          numeroDaParcelaTitulo(titulo.parcela) ===
+            numeroDaParcelaTitulo(peca.parcela),
+      );
+      const escolhido =
+        exact &&
+        exact.status !== FinanceiroTituloStatus.pago &&
+        mesmoNumero?.status === FinanceiroTituloStatus.pago
+          ? mesmoNumero
+          : (exact ?? mesmoNumero ?? null);
+      if (escolhido) claimed.add(escolhido.id);
+      return escolhido;
+    };
+    const escolhidos = new Map(
+      pecas.map((peca) => [chavePeca(peca.papel, peca.parcela), tituloDaPeca(peca)]),
+    );
 
     for (const titulo of existing) {
-      if (
-        !titulo.comissaoPapel ||
-        !keep.has(chavePeca(titulo.comissaoPapel, titulo.parcela ?? ""))
-      ) {
+      if (!claimed.has(titulo.id)) {
         await this.prisma.$transaction(async (tx) => {
           await tx.financeiroMovimento.deleteMany({
             where: { tituloId: titulo.id },
@@ -5728,6 +5793,15 @@ export class FinanceiroService {
     }
 
     const comissaoPaga = row.status === FinanceiroComissaoStatus.paga;
+    const maiorParcelaAntes = existing
+      .filter((titulo) => titulo.tipo === FinanceiroTituloTipo.receber)
+      .reduce(
+        (maior, titulo) =>
+          Math.max(maior, numeroDaParcelaTitulo(titulo.parcela)),
+        1,
+      );
+    const maiorParcelaDepois = parcelas.length > 1 ? parcelas.length : 1;
+    const parcelamentoAmpliado = maiorParcelaDepois > maiorParcelaAntes;
     const dataPagamentoDefault = parseDayStart(todayIsoBrasil());
     const vencimentoPadrao = row.dataPrevistaRecebimento ?? row.dataVenda;
     const vencimentoDaPeca = (parcela: string) => {
@@ -5736,32 +5810,17 @@ export class FinanceiroService {
       const encontrada = parcelas.find((item) => item.numero === numero);
       return encontrada?.vencimento ?? vencimentoPadrao;
     };
-    const restantes = await this.prisma.financeiroTitulo.findMany({
-      where: { tenantId: row.tenantId, comissaoId: row.id },
-      include: { movimento: true },
-    });
-    const byPapel = new Map(
-      restantes.map((t) => [chavePeca(t.comissaoPapel, t.parcela ?? ""), t]),
-    );
 
     for (const peca of pecas) {
       const descricao = this.comissaoTituloDescricao(row, peca.label);
       const chave = chavePeca(peca.papel, peca.parcela);
-      const atual = byPapel.get(chave);
-      if (atual && atual.tipo !== peca.tipo) {
-        await this.prisma.$transaction(async (tx) => {
-          await tx.financeiroMovimento.deleteMany({
-            where: { tituloId: atual.id },
-          });
-          await tx.financeiroTitulo.delete({ where: { id: atual.id } });
-        });
-        byPapel.delete(chave);
-      }
-
-      const current = byPapel.get(chave);
+      const current = escolhidos.get(chave) ?? null;
       const jaPago = current?.status === FinanceiroTituloStatus.pago;
       const deveEstarPago =
-        jaPago || (comissaoPaga && peca.tipo === FinanceiroTituloTipo.receber);
+        jaPago ||
+        (comissaoPaga &&
+          peca.tipo === FinanceiroTituloTipo.receber &&
+          !parcelamentoAmpliado);
       const dataPagamento = deveEstarPago
         ? (current?.dataPagamento ?? dataPagamentoDefault)
         : null;
@@ -5834,15 +5893,11 @@ export class FinanceiroService {
             categoria: peca.categoria,
             centro: peca.centro,
             vencimento,
-            dataPagamento:
-              comissaoPaga && peca.tipo === FinanceiroTituloTipo.receber
-                ? dataPagamentoDefault
-                : null,
+            dataPagamento: deveEstarPago ? dataPagamentoDefault : null,
             valor: peca.valor,
-            status:
-              comissaoPaga && peca.tipo === FinanceiroTituloTipo.receber
-                ? FinanceiroTituloStatus.pago
-                : FinanceiroTituloStatus.aberto,
+            status: deveEstarPago
+              ? FinanceiroTituloStatus.pago
+              : FinanceiroTituloStatus.aberto,
             parcela: peca.parcela,
             grupoParcelasId: grupoDaPeca(peca),
             comissaoId: row.id,
@@ -5853,7 +5908,7 @@ export class FinanceiroService {
                 : null,
           },
         });
-        if (comissaoPaga && peca.tipo === FinanceiroTituloTipo.receber) {
+        if (deveEstarPago) {
           const dataMov = this.movimentoDaPecaComissao(
             peca,
             descricao,
@@ -5879,6 +5934,8 @@ export class FinanceiroService {
         }
       });
     }
+
+    await this.sincronizarStatusComissaoPelosTitulos(row.id, row.tenantId);
   }
 
   private async reabrirTitulosDaComissao(comissaoId: string, tenantId: string) {
@@ -6024,13 +6081,64 @@ export class FinanceiroService {
     ]);
   }
 
+  async sincronizarComissoesDaDocumentacao(
+    documentacaoId: string,
+    tenantId: string,
+  ) {
+    const participantes = await this.prisma.documentacaoParticipante.findMany({
+      where: { documentacaoId },
+      include: { user: { select: { name: true } } },
+    });
+    if (participantes.length === 0) return;
+    const comissoes = await this.prisma.financeiroComissao.findMany({
+      where: { tenantId, documentacaoId },
+    });
+    const nomes = (papel: "corretor" | "gerente") =>
+      participantes
+        .filter((item) => item.papel === papel)
+        .map((item) => item.user.name.trim())
+        .filter(Boolean)
+        .join(", ");
+    const principais = principaisDaParticipacao(
+      participantes.map((item) => ({
+        userId: item.userId,
+        papel: item.papel === "gerente" ? "gerente" : "corretor",
+        percentualVgv: Number(item.percentualVgv),
+      })),
+    );
+    for (const comissao of comissoes) {
+      const fatias = fatiasDaComissaoPelosParticipantes(
+        participantes.map((item) => ({
+          userId: item.userId,
+          papel: item.papel === "gerente" ? "gerente" : "corretor",
+          percentualVgv: Number(item.percentualVgv),
+        })),
+        Number(comissao.percentualCorretor),
+        Number(comissao.percentualGerente),
+      );
+      const saved = await this.prisma.financeiroComissao.update({
+        where: { id: comissao.id },
+        data: {
+          corretorId: principais.corretorId ?? comissao.corretorId,
+          gerenteId: principais.gerenteId,
+          corretor: nomes("corretor") || comissao.corretor,
+          gerente: nomes("gerente"),
+        },
+      });
+      await this.persistFatiasDaComissao(saved, fatias);
+      await this.syncTitulosDaComissao(saved);
+    }
+  }
+
   private async atualizarParticipacaoDaVenda(
     documentacaoId: string,
     tenantId: string,
     participantes: ParticipanteVendaInput[],
   ) {
-    const erro = validarParticipantesVenda(participantes);
+    const participantesNormalizados = normalizarParticipantesVenda(participantes);
+    const erro = validarParticipantesVenda(participantesNormalizados);
     if (erro) throw new BadRequestException(erro);
+    participantes = participantesNormalizados;
     const ids = participantes.map((item) => item.userId);
     const users = await this.prisma.user.findMany({
       where: { tenantId, id: { in: ids } },

@@ -52,6 +52,7 @@ import {
   VENDA_STATUS_LABEL,
 } from './venda-usado.matching';
 import {
+  normalizarParticipantesVenda,
   principaisDaParticipacao,
   validarParticipantesVenda,
   type ParticipanteVendaInput,
@@ -738,8 +739,10 @@ export class ImoveisUsadosService {
     tenantId: string,
     participantes: ParticipanteVendaInput[],
   ) {
-    const erro = validarParticipantesVenda(participantes);
+    const participantesNormalizados = normalizarParticipantesVenda(participantes);
+    const erro = validarParticipantesVenda(participantesNormalizados);
     if (erro) throw new BadRequestException(erro);
+    participantes = participantesNormalizados;
     const ids = participantes.map((item) => item.userId);
     const users = await this.prisma.user.findMany({
       where: { tenantId, id: { in: ids }, status: UserStatus.ativo },

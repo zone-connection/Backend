@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   montarParcelasRecebimento,
   percentuaisIguaisParcelas,
+  numeroDaParcelaTitulo,
   statusDaParcelaComissao,
   validarParcelasRecebimento,
   valoresDasParcelas,
@@ -73,6 +74,27 @@ describe("parcelas de recebimento da comissão", () => {
     );
     assert.deepEqual(
       statusDaParcelaComissao(titulos, 2, 2, "2027-01-15", "2027-02-10"),
+      { status: "pendente", dataPagamento: null },
+    );
+  });
+
+  it("mantém a data de pagamento do título antigo ao parcelar", () => {
+    assert.equal(numeroDaParcelaTitulo(""), 1);
+    assert.equal(numeroDaParcelaTitulo("1/3"), 1);
+    const titulos = [
+      {
+        tipo: "receber",
+        parcela: "",
+        status: "pago",
+        dataPagamento: "2026-12-20",
+      },
+    ];
+    assert.deepEqual(
+      statusDaParcelaComissao(titulos, 1, 2, "2026-12-29", "2026-12-29"),
+      { status: "paga", dataPagamento: "2026-12-20" },
+    );
+    assert.deepEqual(
+      statusDaParcelaComissao(titulos, 2, 2, "2026-12-29", "2027-01-29"),
       { status: "pendente", dataPagamento: null },
     );
   });

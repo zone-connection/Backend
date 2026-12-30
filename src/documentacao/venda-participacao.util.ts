@@ -16,6 +16,53 @@ export function somaPercentuais(values: number[]) {
   return values.reduce((total, value) => total + value, 0);
 }
 
+export function vendaComUmaEquipe(
+  participantes: Array<{ papel: string }>,
+) {
+  const corretores = participantes.filter((item) => item.papel !== 'gerente').length;
+  const gerentes = participantes.filter((item) => item.papel === 'gerente').length;
+  return corretores <= 1 && gerentes <= 1;
+}
+
+function dividirPercentual(total: number, quantidade: number) {
+  if (quantidade <= 0) return [];
+  const partes = Array.from({ length: quantidade }, () =>
+    Math.floor((total / quantidade) * 100) / 100,
+  );
+  const usado = partes.slice(0, -1).reduce((soma, valor) => soma + valor, 0);
+  partes[quantidade - 1] = Math.round((total - usado) * 100) / 100;
+  return partes;
+}
+
+export function percentuaisPadraoVgv(
+  participantes: Array<{ papel: PapelParticipacao }>,
+) {
+  if (participantes.length === 0) return [];
+  if (vendaComUmaEquipe(participantes)) {
+    return participantes.map(() => 100);
+  }
+  const corretores = participantes.filter((item) => item.papel === 'corretor').length;
+  const gerentes = participantes.filter((item) => item.papel === 'gerente').length;
+  const poolCorretor = corretores > 0 && gerentes > 0 ? 50 : 100;
+  const poolGerente = corretores > 0 && gerentes > 0 ? 50 : 100;
+  const fatiasCorretor = dividirPercentual(poolCorretor, corretores);
+  const fatiasGerente = dividirPercentual(poolGerente, gerentes);
+  let indiceCorretor = 0;
+  let indiceGerente = 0;
+  return participantes.map((item) =>
+    item.papel === 'gerente'
+      ? fatiasGerente[indiceGerente++]
+      : fatiasCorretor[indiceCorretor++],
+  );
+}
+
+export function normalizarParticipantesVenda(
+  participantes: ParticipanteVendaInput[],
+): ParticipanteVendaInput[] {
+  if (!vendaComUmaEquipe(participantes)) return participantes;
+  return participantes.map((item) => ({ ...item, percentualVgv: 100 }));
+}
+
 export function validarParticipantesVenda(
   participantes: ParticipanteVendaInput[],
 ): string | null {
@@ -35,6 +82,12 @@ export function validarParticipantesVenda(
       return 'A mesma pessoa não pode entrar duas vezes na venda.';
     }
     ids.add(item.userId);
+  }
+  if (vendaComUmaEquipe(participantes)) {
+    if (participantes.some((item) => Math.abs(item.percentualVgv - 100) > 0.001)) {
+      return 'Na mesma equipe, cada participante fica com 100% do VGV.';
+    }
+    return null;
   }
   if (Math.abs(somaPercentuais(participantes.map((item) => item.percentualVgv)) - 100) > 0.001) {
     return 'Os percentuais de VGV devem somar 100%.';
@@ -57,6 +110,48 @@ export function fatiaVgv(vgv: number | null | undefined, percentual: number) {
   const base = Number(vgv ?? 0);
   if (!Number.isFinite(base) || base === 0) return 0;
   return Math.round(((base * percentual) / 100) * 100) / 100;
+}
+
+function distribuirPercentual(total: number, pesos: number[]) {
+  if (pesos.length === 0) return [];
+  const pesosUsados = pesos.some((peso) => peso > 0) ? pesos : pesos.map(() => 1);
+  const somaPesos = pesosUsados.reduce((soma, peso) => soma + peso, 0);
+  const partes = pesosUsados.map(
+    (peso) => Math.round(((total * peso) / somaPesos) * 10000) / 10000,
+  );
+  const usado = partes.slice(0, -1).reduce((soma, valor) => soma + valor, 0);
+  partes[partes.length - 1] = Math.round((total - usado) * 10000) / 10000;
+  return partes;
+}
+
+export function fatiasDaComissaoPelosParticipantes(
+  participantes: Array<{
+    userId: string;
+    papel: PapelParticipacao;
+    percentualVgv: number;
+  }>,
+  percentualCorretor: number,
+  percentualGerente: number,
+): FatiaComissaoInput[] {
+  const fatiasDoPapel = (
+    papel: PapelParticipacao,
+    total: number,
+  ): FatiaComissaoInput[] => {
+    const pessoas = participantes.filter((item) => item.papel === papel);
+    const partes = distribuirPercentual(
+      total,
+      pessoas.map((item) => Number(item.percentualVgv) || 0),
+    );
+    return pessoas.map((item, index) => ({
+      userId: item.userId,
+      papel,
+      percentual: partes[index] ?? 0,
+    }));
+  };
+  return [
+    ...fatiasDoPapel('corretor', percentualCorretor),
+    ...fatiasDoPapel('gerente', percentualGerente),
+  ];
 }
 
 export function validarFatiasComissao(fatias: FatiaComissaoInput[]): string | null {
@@ -111,7 +206,11 @@ export function vgvCreditadoParaUsuarios(
     corretorId: string | null | undefined;
     gerenteId?: string | null;
     leadCorretorId?: string | null;
-    participantes?: Array<{ userId: string; percentualVgv: number | string }>;
+    participantes?: Array<{
+      userId: string;
+      percentualVgv: number | string;
+      papel?: string;
+    }>;
   },
   userIds: string[] | null,
 ) {
@@ -120,12 +219,23 @@ export function vgvCreditadoParaUsuarios(
   if (!userIds) return vgv;
   const ids = new Set(userIds);
   if (doc.participantes && doc.participantes.length > 0) {
-    return doc.participantes
-      .filter((item) => ids.has(item.userId))
-      .reduce(
-        (total, item) => total + fatiaVgv(vgv, Number(item.percentualVgv)),
-        0,
-      );
+    const participantes = doc.participantes;
+    const matched = participantes.filter((item) => ids.has(item.userId));
+    if (matched.length === 0) return 0;
+    const papeisConhecidos = participantes.every((item) => Boolean(item.papel));
+    if (
+      papeisConhecidos &&
+      vendaComUmaEquipe(
+        participantes.map((item) => ({ papel: item.papel as string })),
+      )
+    ) {
+      return vgv;
+    }
+    const creditado = matched.reduce(
+      (total, item) => total + fatiaVgv(vgv, Number(item.percentualVgv)),
+      0,
+    );
+    return Math.min(vgv, creditado);
   }
   const credited = doc.corretorId ?? doc.leadCorretorId ?? null;
   if (credited && ids.has(credited)) return vgv;

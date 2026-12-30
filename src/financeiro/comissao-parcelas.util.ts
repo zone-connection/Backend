@@ -124,6 +124,15 @@ export function rotuloParcelaTitulo(numero: number, total: number): string {
   return total > 1 ? `${numero}/${total}` : "";
 }
 
+export function numeroDaParcelaTitulo(
+  parcela: string | null | undefined,
+): number {
+  const raw = (parcela ?? "").trim();
+  if (!raw) return 1;
+  const numero = Number(raw.split("/")[0]);
+  return Number.isInteger(numero) && numero > 0 ? numero : 1;
+}
+
 export function addMonthsIsoDate(iso: string, months: number): string {
   const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1 + months, d));
@@ -161,9 +170,25 @@ export function statusDaParcelaComissao(
   dataPagamento: string | null;
 } {
   const rotulo = rotuloParcelaTitulo(numero, total);
-  const receber = titulos.filter(
+  const receberExatos = titulos.filter(
     (titulo) => titulo.tipo === "receber" && (titulo.parcela ?? "") === rotulo,
   );
+  const receber =
+    receberExatos.length > 0
+      ? receberExatos
+      : titulos.filter((titulo) => {
+          if (titulo.tipo !== "receber") return false;
+          const parcela = titulo.parcela ?? "";
+          if (numero === 1 && parcela === "") return true;
+          return (
+            parcela.includes("/") &&
+            numeroDaParcelaTitulo(parcela) === numero &&
+            !titulos.some(
+              (outro) =>
+                outro.tipo === "receber" && (outro.parcela ?? "") === rotulo,
+            )
+          );
+        });
   if (receber.length === 0) {
     return { status: "pendente", dataPagamento: null };
   }
