@@ -1,0 +1,3 @@
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "propostaValoresOrdem" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
+
+ALTER TABLE "propostas" ADD COLUMN IF NOT EXISTS "intercaladasTipo" TEXT NOT NULL DEFAULT '';

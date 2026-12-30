@@ -1,0 +1,1 @@
+ALTER TABLE "metas" ALTER COLUMN "valor" TYPE DECIMAL(14, 2);

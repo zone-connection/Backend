@@ -1,0 +1,10 @@
+ALTER TABLE "propostas"
+ADD COLUMN "itbi" INTEGER,
+ADD COLUMN "itbiGratis" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "registro" INTEGER,
+ADD COLUMN "registroGratis" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "tac" INTEGER,
+ADD COLUMN "incc" INTEGER,
+ADD COLUMN "evolucaoParcelas" INTEGER,
+ADD COLUMN "evolucaoInicial" INTEGER,
+ADD COLUMN "evolucaoFinal" INTEGER;

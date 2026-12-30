@@ -10,6 +10,7 @@ import {
   PASSWORD_REGEX,
   PASSWORD_RULE_MESSAGE,
 } from '../../config/security.constants';
+import { TrimPassword } from '../../common/utils/password-plain';
 
 /**
  * Bootstrap de admin em tenant sem usuários.
@@ -28,6 +29,7 @@ export class CreateTenantAdminDto {
   email?: string;
 
   @IsOptional()
+  @TrimPassword()
   @IsString()
   @MaxLength(72, { message: 'A senha deve ter no máximo 72 caracteres.' })
   @Matches(PASSWORD_REGEX, { message: PASSWORD_RULE_MESSAGE })
