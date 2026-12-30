@@ -29,7 +29,7 @@ import { UpdateStatusDto } from './dto/update-status.dto';
  * Gestão de usuários.
  * - Admin: CRUD completo + reset de senha.
  * - Gerente e analista: podem cadastrar corretores.
- * - Gerente: lista/consulta membros da própria equipe + reset de senha (e-mail visível).
+ * - Gerente: o corretor criado entra na equipe dele, ou fica sem equipe se o gerente também não tiver; lista/consulta membros da própria equipe + reset de senha (e-mail visível).
  */
 @Controller('users')
 @UseGuards(RolesGuard)

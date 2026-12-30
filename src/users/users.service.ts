@@ -123,6 +123,12 @@ export class UsersService {
         : CreciProcessoStatus.nao_iniciado);
     this.assertCreciProcesso(creciStatus, creci);
 
+    const equipeId = await this.equipeDoGerenteAoCriar(
+      tenantId,
+      requester,
+      dto.role,
+    );
+
     const user = await this.prisma.user.create({
       data: {
         tenantId,
@@ -150,6 +156,7 @@ export class UsersService {
         cor: normalizeCor(dto.cor),
         role: dto.role,
         status: dto.status ?? UserStatus.ativo,
+        ...(equipeId ? { equipeId } : {}),
         avatar: dto.avatar,
         permissions:
           dto.permissions !== undefined
@@ -330,6 +337,26 @@ export class UsersService {
       },
       select: publicUserSelect,
     });
+  }
+
+  /**
+   * Corretor ou treinee criado pelo gerente entra na equipe dele.
+   * Se o gerente ainda não tem equipe, o usuário também fica sem equipe.
+   */
+  private async equipeDoGerenteAoCriar(
+    tenantId: string,
+    requester: AuthenticatedUser,
+    role: Role,
+  ): Promise<string | null> {
+    if (requester.role !== Role.gerente || !isCorretorLike(role)) {
+      return null;
+    }
+
+    const equipe = await this.prisma.equipe.findFirst({
+      where: { tenantId, gerenteId: requester.id },
+      select: { id: true },
+    });
+    return equipe?.id ?? null;
   }
 
   private assertCanCreateRole(requester: AuthenticatedUser, role: Role) {
