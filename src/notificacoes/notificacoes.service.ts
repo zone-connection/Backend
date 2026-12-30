@@ -21,13 +21,37 @@ const notifSelect = {
 export class NotificacoesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  list(requester: AuthenticatedUser) {
-    return this.prisma.notificacao.findMany({
+  async list(requester: AuthenticatedUser) {
+    const rows = await this.prisma.notificacao.findMany({
       where: { userId: requester.id },
       select: notifSelect,
       orderBy: [{ lida: 'asc' }, { createdAt: 'desc' }],
-      take: 50,
+      take: 80,
     });
+    const poolLeadIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.tipo === NotificacaoTipo.lead_pool && row.leadId)
+          .map((row) => row.leadId as string),
+      ),
+    ];
+    const distribuidos = new Set<string>();
+    if (poolLeadIds.length > 0) {
+      const leads = await this.prisma.lead.findMany({
+        where: { id: { in: poolLeadIds } },
+        select: { id: true, corretorId: true, equipeId: true },
+      });
+      for (const lead of leads) {
+        if (lead.corretorId || lead.equipeId) distribuidos.add(lead.id);
+      }
+    }
+    return rows
+      .filter((row) => {
+        if (row.tipo !== NotificacaoTipo.lead_pool) return true;
+        if (!row.leadId) return true;
+        return distribuidos.has(row.leadId);
+      })
+      .slice(0, 50);
   }
 
   async markRead(id: string, requester: AuthenticatedUser) {

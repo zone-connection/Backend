@@ -219,11 +219,30 @@ export class LeadsService {
     const tenantId = requireTenantId(requester);
 
     // Corretor só cria leads para si; admin/gerente atribuem corretor e/ou equipe.
-    const assignment = await this.resolveAssignment(
+    let assignment = await this.resolveAssignment(
       { corretorId: dto.corretorId, equipeId: dto.equipeId },
       requester,
       tenantId,
     );
+    // Lead criado pelo gerente sem responsável fica no pool da equipe dele,
+    // para continuar visível na etapa inicial do funil.
+    if (
+      requester.role === Role.gerente &&
+      !assignment.corretorId &&
+      !assignment.equipeId
+    ) {
+      const equipe = await this.prisma.equipe.findFirst({
+        where: {
+          tenantId,
+          gerenteId: requester.id,
+          status: UserStatus.ativo,
+        },
+        select: { id: true },
+      });
+      if (equipe) {
+        assignment = { corretorId: null, equipeId: equipe.id };
+      }
+    }
 
     const placement = await this.funis.comercialPlacement(tenantId);
     const stage = dto.stage ?? placement.stage;
@@ -310,7 +329,11 @@ export class LeadsService {
       assignment.corretorId,
     );
     let saved = created;
-    if (!assignment.corretorId && created.tipo === ContatoTipo.lead) {
+    const filaPodeAssumir =
+      !assignment.corretorId &&
+      created.tipo === ContatoTipo.lead &&
+      !(requester.role === Role.gerente && assignment.equipeId);
+    if (filaPodeAssumir) {
       const fila = await this.fila.atribuirNovoLead({
         tenantId,
         leadId: created.id,
@@ -2833,7 +2856,7 @@ export class LeadsService {
               requester.role === Role.super_admin
               ? [{ role: Role.admin }, { role: Role.gerente }]
               : requester.role === Role.gerente
-                ? [{ id: requester.id }, { role: Role.gerente }]
+                ? [{ id: requester.id }, { role: Role.gerente }, { role: Role.admin }]
                 : [{ id: requester.id }]
             : []),
         ],
@@ -3534,11 +3557,15 @@ export class LeadsService {
       return;
     }
 
-    // Gerente: corretores do tenant, outros gerentes ou a si.
+    // Gerente: corretores, treinees, gerentes, administradores ou a si.
     if (requester.role === Role.gerente) {
-      if (!isCorretorLike(target.role) && target.role !== Role.gerente) {
+      if (
+        !isCorretorLike(target.role) &&
+        target.role !== Role.gerente &&
+        target.role !== Role.admin
+      ) {
         throw new ForbiddenException(
-          'Você só pode atribuir leads a corretores, treinees, gerentes ou a si mesmo.',
+          'Você só pode atribuir leads a corretores, treinees, gerentes, administradores ou a si mesmo.',
         );
       }
       return;

@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Role, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificacoesService } from '../notificacoes/notificacoes.service';
 import { OzapApiClient } from '../ozap/ozap-api.client';
@@ -11,7 +10,6 @@ import {
   leadChegouWhatsApp,
   leadCrmPath,
   leadLoteCopy,
-  leadPoolCopy,
   reengajamentoWhatsApp,
   DEFAULT_CRM_ORIGIN,
   type LeadNotifySnapshot,
@@ -33,7 +31,7 @@ export class LeadNotifyService {
     private readonly evolution: EvolutionService,
   ) {}
 
-  /** Lead recém-criado: avisa o corretor dono ou o pool (admin/gerente). */
+  /** Lead recém-criado: avisa só quando já há corretor responsável. */
   async notifyNewLead(params: {
     tenantId: string;
     lead: LeadNotifySnapshot & { corretorId: string | null };
@@ -61,13 +59,7 @@ export class LeadNotifyService {
         });
         return;
       }
-      if (!params.lead.corretorId) {
-        await this.notifyPoolManagers({
-          tenantId: params.tenantId,
-          lead: params.lead,
-          actorUserId: params.actorUserId,
-        });
-      }
+      // Sem corretor o lead ainda não foi distribuído: o sino espera a distribuição.
     } catch (error) {
       this.logger.error(
         `Falha ao notificar novo lead ${params.lead.id}: ${
@@ -228,49 +220,6 @@ export class LeadNotifyService {
         crmUrl: this.crmUrl(params.leadId),
       },
     });
-  }
-
-  private async notifyPoolManagers(params: {
-    tenantId: string;
-    lead: LeadNotifySnapshot;
-    actorUserId?: string | null;
-  }) {
-    const managers = await this.prisma.user.findMany({
-      where: {
-        tenantId: params.tenantId,
-        status: UserStatus.ativo,
-        role: { in: [Role.admin, Role.gerente] },
-        ...(params.actorUserId ? { id: { not: params.actorUserId } } : {}),
-      },
-      select: { id: true },
-    });
-    const copy = leadPoolCopy(params.lead);
-    const imobiliaria = await this.tenantName(params.tenantId);
-    for (const manager of managers) {
-      await this.notificacoes.createLeadPool({
-        userId: manager.id,
-        leadId: params.lead.id,
-        titulo: copy.titulo,
-        corpo: copy.corpo,
-        eventoChave: `lead_pool:${params.lead.id}`,
-      });
-      this.queueOutbound({
-        tenantId: params.tenantId,
-        userId: manager.id,
-        subject: copy.titulo,
-        text: formatLeadWhatsApp({
-          titulo: copy.whatsappTitulo,
-          lead: params.lead,
-          crmUrl: this.whatsappCrmUrl(params.lead.id),
-          imobiliaria,
-        }),
-        email: {
-          titulo: copy.whatsappTitulo,
-          lead: params.lead,
-          crmUrl: this.crmUrl(params.lead.id),
-        },
-      });
-    }
   }
 
   private queueOutbound(params: {
