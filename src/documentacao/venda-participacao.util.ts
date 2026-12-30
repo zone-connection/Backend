@@ -154,6 +154,30 @@ export function fatiasDaComissaoPelosParticipantes(
   ];
 }
 
+export function comissaoDesatualizadaPelosParticipantes(
+  participantes: Array<{
+    userId: string;
+    papel: PapelParticipacao;
+    percentualVgv: number;
+  }>,
+  fatias: Array<{ userId: string; papel: string; percentual: number }>,
+  percentualCorretor: number,
+  percentualGerente: number,
+) {
+  const esperadas = fatiasDaComissaoPelosParticipantes(
+    participantes,
+    percentualCorretor,
+    percentualGerente,
+  );
+  if (esperadas.length !== fatias.length) return true;
+  return esperadas.some(
+    (esperada) =>
+      !fatias.some(
+        (fatia) => fatia.userId === esperada.userId && fatia.papel === esperada.papel,
+      ),
+  );
+}
+
 export function validarFatiasComissao(fatias: FatiaComissaoInput[]): string | null {
   if (fatias.length === 0) return 'Informe o percentual de cada participante.';
   const ids = new Set<string>();

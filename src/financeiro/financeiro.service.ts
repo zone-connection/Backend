@@ -75,6 +75,7 @@ import {
   papelComissaoBase,
   papelTituloParticipante,
   normalizarParticipantesVenda,
+  comissaoDesatualizadaPelosParticipantes,
   fatiasDaComissaoPelosParticipantes,
   principaisDaParticipacao,
   somarFatiasPorPapel,
@@ -1756,13 +1757,24 @@ export class FinanceiroService {
       await this.syncComissoesParaTitulos(tenantId);
     }
     await this.repararRotulosDasParcelas(tenantId);
+    await this.repararComissoesDesatualizadas(tenantId);
     const rows = await this.prisma.financeiroComissao.findMany({
       where,
       orderBy: { dataVenda: "desc" },
       include: {
         notaFiscal: true,
         documentacao: {
-          select: { construtora: { select: { nome: true } } },
+          select: {
+            construtora: { select: { nome: true } },
+            participantes: {
+              select: {
+                userId: true,
+                papel: true,
+                percentualVgv: true,
+                user: { select: { name: true } },
+              },
+            },
+          },
         },
         parcelas: { orderBy: { numero: "asc" } },
         fatias: {
@@ -4596,6 +4608,12 @@ export class FinanceiroService {
       }>;
       documentacao?: {
         construtora?: { nome: string } | null;
+        participantes?: Array<{
+          userId: string;
+          papel: string;
+          percentualVgv: Prisma.Decimal | number;
+          user?: { name: string } | null;
+        }>;
       } | null;
       notaFiscal?: { construtora?: string | null } | null;
       fatias?: Array<{
@@ -4734,6 +4752,12 @@ export class FinanceiroService {
         percentual: Number(fatia.percentual),
         valor: Number(fatia.valor),
         nome: fatia.user?.name ?? "",
+      })),
+      participantesVenda: (row.documentacao?.participantes ?? []).map((item) => ({
+        userId: item.userId,
+        papel: item.papel === "gerente" ? "gerente" : "corretor",
+        percentualVgv: Number(item.percentualVgv),
+        nome: item.user?.name ?? "",
       })),
       construtora:
         row.documentacao?.construtora?.nome?.trim() ||
@@ -6081,6 +6105,73 @@ export class FinanceiroService {
     ]);
   }
 
+  private async repararComissoesDesatualizadas(tenantId: string) {
+    const comissoes = await this.prisma.financeiroComissao.findMany({
+      where: {
+        tenantId,
+        documentacaoId: { not: null },
+        status: { not: FinanceiroComissaoStatus.rascunho },
+      },
+      select: {
+        documentacaoId: true,
+        percentualCorretor: true,
+        percentualGerente: true,
+        fatias: { select: { userId: true, papel: true, percentual: true } },
+      },
+    });
+    const documentacaoIds = [
+      ...new Set(
+        comissoes
+          .map((item) => item.documentacaoId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    if (documentacaoIds.length === 0) return;
+    const participantes = await this.prisma.documentacaoParticipante.findMany({
+      where: { documentacaoId: { in: documentacaoIds } },
+      select: {
+        documentacaoId: true,
+        userId: true,
+        papel: true,
+        percentualVgv: true,
+      },
+    });
+    const porVenda = new Map<string, typeof participantes>();
+    for (const item of participantes) {
+      const lista = porVenda.get(item.documentacaoId) ?? [];
+      lista.push(item);
+      porVenda.set(item.documentacaoId, lista);
+    }
+    const vendas = new Set<string>();
+    for (const comissao of comissoes) {
+      if (!comissao.documentacaoId || vendas.has(comissao.documentacaoId)) continue;
+      const daVenda = porVenda.get(comissao.documentacaoId) ?? [];
+      if (daVenda.length === 0) continue;
+      const desatualizada = comissaoDesatualizadaPelosParticipantes(
+        daVenda.map((item) => ({
+          userId: item.userId,
+          papel: item.papel === "gerente" ? "gerente" : "corretor",
+          percentualVgv: Number(item.percentualVgv),
+        })),
+        comissao.fatias.map((fatia) => ({
+          userId: fatia.userId,
+          papel: fatia.papel,
+          percentual: Number(fatia.percentual),
+        })),
+        Number(comissao.percentualCorretor),
+        Number(comissao.percentualGerente),
+      );
+      if (desatualizada) vendas.add(comissao.documentacaoId);
+    }
+    for (const documentacaoId of vendas) {
+      try {
+        await this.sincronizarComissoesDaDocumentacao(documentacaoId, tenantId);
+      } catch {
+        // A lista continua mesmo se uma venda não puder ser realinhada.
+      }
+    }
+  }
+
   async sincronizarComissoesDaDocumentacao(
     documentacaoId: string,
     tenantId: string,
@@ -6116,11 +6207,25 @@ export class FinanceiroService {
         Number(comissao.percentualCorretor),
         Number(comissao.percentualGerente),
       );
+      const aindaParticipa = (
+        papel: "corretor" | "gerente",
+        userId: string | null,
+      ) =>
+        Boolean(
+          userId &&
+            participantes.some(
+              (item) => item.userId === userId && item.papel === papel,
+            ),
+        );
       const saved = await this.prisma.financeiroComissao.update({
         where: { id: comissao.id },
         data: {
-          corretorId: principais.corretorId ?? comissao.corretorId,
-          gerenteId: principais.gerenteId,
+          corretorId: aindaParticipa("corretor", comissao.corretorId)
+            ? comissao.corretorId
+            : (principais.corretorId ?? comissao.corretorId),
+          gerenteId: aindaParticipa("gerente", comissao.gerenteId)
+            ? comissao.gerenteId
+            : principais.gerenteId,
           corretor: nomes("corretor") || comissao.corretor,
           gerente: nomes("gerente"),
         },
@@ -6179,7 +6284,17 @@ export class FinanceiroService {
       include: {
         notaFiscal: true,
         documentacao: {
-          select: { construtora: { select: { nome: true } } },
+          select: {
+            construtora: { select: { nome: true } },
+            participantes: {
+              select: {
+                userId: true,
+                papel: true,
+                percentualVgv: true,
+                user: { select: { name: true } },
+              },
+            },
+          },
         },
         parcelas: { orderBy: { numero: "asc" } },
         fatias: {

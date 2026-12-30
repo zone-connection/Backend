@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   fatiaVgv,
+  comissaoDesatualizadaPelosParticipantes,
   fatiasDaComissaoPelosParticipantes,
   papelTituloParticipante,
   percentuaisPadraoVgv,
@@ -148,6 +149,39 @@ describe('fatiasDaComissaoPelosParticipantes', () => {
         { userId: 'g1', papel: 'gerente', percentual: 5 },
         { userId: 'g2', papel: 'gerente', percentual: 5 },
       ],
+    );
+  });
+
+  it('marca a comissão como desatualizada quando entra outro gerente', () => {
+    const participantes = [
+      { userId: 'c1', papel: 'corretor' as const, percentualVgv: 50 },
+      { userId: 'g1', papel: 'gerente' as const, percentualVgv: 25 },
+      { userId: 'g2', papel: 'gerente' as const, percentualVgv: 25 },
+    ];
+    assert.equal(
+      comissaoDesatualizadaPelosParticipantes(
+        participantes,
+        [
+          { userId: 'c1', papel: 'corretor', percentual: 40 },
+          { userId: 'g1', papel: 'gerente', percentual: 10 },
+        ],
+        40,
+        10,
+      ),
+      true,
+    );
+    assert.equal(
+      comissaoDesatualizadaPelosParticipantes(
+        participantes,
+        [
+          { userId: 'c1', papel: 'corretor', percentual: 40 },
+          { userId: 'g1', papel: 'gerente', percentual: 5 },
+          { userId: 'g2', papel: 'gerente', percentual: 5 },
+        ],
+        40,
+        10,
+      ),
+      false,
     );
   });
 });
